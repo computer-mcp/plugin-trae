@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+"""Expose owned TRAE ACP sessions through standard stdio MCP."""
+
+import sys
+if sys.version_info < (3, 13):
+    raise SystemExit('This plugin requires Python 3.13+ on the host launch PATH')
+
+import argparse
+from pathlib import Path
+import tomllib
+
+from plugin_runtime import Failure, MCPServer, resolve_executable
+from trae_sessions import Trae
+
+
+def main():
+    root = Path(__file__).resolve().parent.parent
+    manifest = tomllib.loads((root / 'computer-mcp-plugin.toml').read_text())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--executable', help='Absolute path to the user-installed supported TRAE CLI')
+    parser.add_argument('--version', action='version', version=manifest['version'])
+    arguments = parser.parse_args()
+    try:
+        executable = resolve_executable(arguments.executable, 'TRAE_CLI_EXECUTABLE', 'traecli')
+        adapter = Trae(executable, manifest['version'])
+        MCPServer('trae', manifest['version'], adapter.tools(), adapter.shutdown, adapter.work_resources).serve()
+    except Failure as error:
+        print(f'{error.code}: {error}', file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

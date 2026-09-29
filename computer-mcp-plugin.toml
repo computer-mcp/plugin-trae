@@ -1,0 +1,33 @@
+id = "trae"
+name = "TRAE"
+version = "0.1.0"
+description = "TRAE session automation through its documented ACP interface."
+
+[[dependencies]]
+id = "trae-cli"
+commands = ["traecli"]
+instructions = "Install the supported TRAE CLI and authenticate your account separately. The plugin does not install, update, log in, or provision credentials."
+documentation = "https://docs.trae.cn/cli_agent-client-protocol"
+
+[[dependencies]]
+id = "python-runtime"
+commands = ["python3"]
+instructions = "Provide Python 3.13 or newer on the Computer MCP launch PATH."
+documentation = "https://www.python.org/downloads/"
+
+[[mcp]]
+id = "acp"
+transport = "stdio"
+executable = { path = "bin/trae-mcp-adapter" }
+prefix = "trae"
+capabilities = ["tools", "resources"]
+
+[[skills]]
+id = "trae"
+path = "skills/trae"
+description = "Use TRAE sessions with explicit permission responses and bounded events."
+
+[compatibility]
+minimum_host = "1.3.0"
+platforms = ["macos"]
+architectures = ["arm64"]

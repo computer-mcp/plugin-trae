@@ -1,0 +1,38 @@
+import importlib.util
+import io
+from pathlib import Path
+import stat
+import tempfile
+import unittest
+import zipfile
+
+ROOT = Path(__file__).resolve().parent.parent
+spec = importlib.util.spec_from_file_location('package', ROOT / 'Scripts/build_package.py')
+package = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(package)
+
+
+class PackageTests(unittest.TestCase):
+    def test_deterministic_archive_and_runtime_closure(self):
+        first, manifest = package.package_bytes(ROOT)
+        second, _ = package.package_bytes(ROOT)
+        self.assertEqual(first, second)
+        self.assertEqual(manifest['id'], 'trae')
+        with zipfile.ZipFile(io.BytesIO(first)) as archive:
+            self.assertEqual(archive.read('computer-mcp-plugin.toml'), (ROOT / 'computer-mcp-plugin.toml').read_bytes())
+            self.assertTrue({'bin/trae-mcp-adapter', 'bin/trae_acp.py', 'bin/trae_sessions.py',
+                             'bin/plugin_runtime.py', 'skills/trae/SKILL.md'} <= set(archive.namelist()))
+            self.assertEqual(stat.S_IMODE(archive.getinfo('bin/trae-mcp-adapter').external_attr >> 16), 0o755)
+            self.assertFalse(any('Tests/' in name or '__pycache__' in name or name.endswith('.pyc') for name in archive.namelist()))
+
+    def test_packaging_rejects_links(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in package.INCLUDE:
+                (root / name).symlink_to(ROOT / name)
+            with self.assertRaisesRegex(ValueError, 'regular files'):
+                package.package_bytes(root)
+
+
+if __name__ == '__main__':
+    unittest.main()
