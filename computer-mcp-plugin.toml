@@ -1,6 +1,7 @@
 id = "trae"
 name = "TRAE"
 version = "0.1.0"
+repository = "https://github.com/computer-mcp/plugin-trae"
 description = "TRAE session automation through its documented ACP interface."
 
 [[dependencies]]
