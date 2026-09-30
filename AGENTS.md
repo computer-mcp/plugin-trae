@@ -9,3 +9,11 @@ Keep protocol handling private to this adapter, with explicit capabilities and n
 Use bounded streams, events, pending requests and owned process cleanup. Retained work and continuation metadata must describe actual resources, including uncertain cleanup. Do not erase active work to update configuration.
 
 Use Python standard library unless a dependency removes demonstrated complexity. Validate unit and process fixtures, pinned native non-model protocol, exact deterministic archive and host package/doctor integration. Report authenticated model evidence separately. Preserve immutable releases.
+
+## Brand delivery
+
+The main Computer MCP repository owns ProductIdentity and BRAND. Imported
+`Documentation/Brand/header.svg` travels with the packaged manual;
+`.github/brand/social.png` supplies the repository preview. `brand.lock.json`
+binds both to canonical exports. Run `python3 Scripts/check-brand.py` locally
+and in CI. Update imports with the main repository's `Scripts/brand.py sync`.

@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "source": "https://github.com/computer-mcp/computer-mcp",
+  "revision": "3c498108b1b847ae126fd2593cd0d3ddb4d0d9858d0dae214b1439ff69226e50",
+  "consumer": "plugin-trae",
+  "name": "Computer MCP",
+  "promise": {
+    "en": "Let ChatGPT use your local tools.",
+    "zh-CN": "\u8ba9 ChatGPT\uff0c\u7528\u4e0a\u4f60\u7684\u672c\u673a\u5de5\u5177\u3002"
+  },
+  "files": {
+    "Documentation/Brand/header.svg": "27d975eb0a009935bfc07b750d687a2dc0615d03c89cef09566013779e10ce40",
+    ".github/brand/social.png": "16c478be4d421caf63e20b3976af7fc28bd9113ef400db889f9f8b68991d1d8e",
+    "Scripts/check-brand.py": "2ec3c64469774b48fbfa6fbfa7f6a35c6a172fe4de347beb1881766632fbfdde"
+  }
+}

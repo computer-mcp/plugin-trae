@@ -1,4 +1,9 @@
-# TRAE for Computer MCP
+![Computer MCP — TRAE](Documentation/Brand/header.svg)
+
+# Computer MCP — TRAE
+
+Part of the [Computer MCP](https://computer-mcp.github.io/) family.
+**Let ChatGPT use your local tools.**
 
 This independent plugin connects Computer MCP to a user-installed TRAE CLI
 through its documented Agent Client Protocol (ACP) stdio interface. Native
