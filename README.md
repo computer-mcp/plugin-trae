@@ -55,3 +55,10 @@ Output directories must be new for each acceptance attempt. Native validation
 uses isolated unauthenticated state; host validation uses controlled fixtures
 through the actual archive and standalone host. Neither replaces a running App
 or sends a real model prompt. The package includes no vendor executable.
+
+## License
+
+Computer MCP-owned code and resources use the
+[Functional Source License 1.1, Apache 2.0 Future License](LICENSE)
+(FSL-1.1-ALv2). [Third-party notices](THIRD_PARTY_NOTICES.md) identify the
+separate rights covering the runtime, the TRAE executable and ACP.
