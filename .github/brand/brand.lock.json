@@ -1,0 +1,18 @@
+{
+  "schema_version": 2,
+  "authority": "https://github.com/computer-mcp/.github",
+  "revision": "9042c987ef8b3482f63e3a037ae0d0d2fdeffb9a7768c03295c9a6a6c5a43ae2",
+  "consumer": "plugin-trae",
+  "files": {
+    "Documentation/Brand/header-light.png": "a659bde021a2fbf1fb8a21c653cbe878469b86534000926ee36ce7893270fec3",
+    "Documentation/Brand/header-dark.png": "c6873b2f0a1553fb390d9d3a09d2fce3afd9bad13f756b769161ad69f6c47663",
+    ".github/brand/social.png": "421703eb8143a887270b9383972474efecfcf8cc07d0b7f1be160822d4c4f55c"
+  },
+  "entries": {
+    "README.md": [
+      "TRAE",
+      "Documentation/Brand/header-light.png",
+      "Documentation/Brand/header-dark.png"
+    ]
+  }
+}
