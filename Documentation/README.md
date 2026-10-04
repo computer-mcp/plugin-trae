@@ -1,5 +1,10 @@
 # Documentation
 
-Architecture documents own implementation boundaries. Reference documents own
-supported interface and operating contracts. Local execution evidence belongs
-in `.agent/`; published release records bind exact source and artifact bytes.
+- [Package architecture](Architecture/Package.md): components, process ownership
+  and authority boundaries.
+- [Versioning and Release](Architecture/VersioningAndRelease.md): version
+  authority, acceptance and publication rules.
+- [Interface](Reference/Interface.md): supported MCP tools, native protocol
+  contract and operating behavior.
+
+The [root README](../README.md) is the setup and usage manual.

@@ -47,8 +47,8 @@ start the native CLI or authenticate an account.
 ```sh
 python3 -m unittest discover -s Tests -p 'test_*.py'
 python3 Scripts/build_package.py dist
-python3 Scripts/validate_native.py --executable /absolute/path/to/traecli --output .agent/native-check
-python3 Scripts/validate_host.py --host /absolute/path/to/computer-mcp --archive dist/trae.zip --output .agent/host-check
+python3 Scripts/validate_native.py --executable /absolute/path/to/traecli --output "$(mktemp -d)/native-check"
+python3 Scripts/validate_host.py --host /absolute/path/to/computer-mcp --archive dist/trae.zip --output "$(mktemp -d)/host-check"
 ```
 
 Output directories must be new for each acceptance attempt. Native validation
