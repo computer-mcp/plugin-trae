@@ -7,9 +7,11 @@ handles; TRAE owns native session persistence. No shared Agent abstraction or
 Codex protocol projection is involved.
 
 The private `bin/plugin_runtime.py` provides bounded MCP I/O, schema validation,
-event retention and POSIX process supervision. It derives from the same
-first-party implementation used by the independent Claude Code plugin and is
-shipped within this package. It does not import another installed plugin.
+event retention and POSIX process supervision. It is copied from the
+organization's first-party canonical runtime in
+[`PluginRuntime/`](https://github.com/computer-mcp/.github/tree/master/PluginRuntime)
+and is shipped within this package. CI checks it against the pinned organization
+workflow. It does not import another installed plugin.
 Python's standard library provides these mechanisms without a new dependency
 graph. ACP transport remains private to this adapter rather than introducing
 an SDK or protocol authority in the host.

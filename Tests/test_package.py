@@ -18,6 +18,8 @@ class PackageTests(unittest.TestCase):
         second, _ = package.package_bytes(ROOT)
         self.assertEqual(first, second)
         self.assertEqual(manifest['id'], 'trae')
+        self.assertIs(type(manifest['plugin_api']), int)
+        self.assertEqual(manifest['plugin_api'], 1)
         with zipfile.ZipFile(io.BytesIO(first)) as archive:
             self.assertEqual(archive.read('computer-mcp-plugin.toml'), (ROOT / 'computer-mcp-plugin.toml').read_bytes())
             self.assertTrue({'bin/trae-mcp-adapter', 'bin/trae_acp.py', 'bin/trae_sessions.py',

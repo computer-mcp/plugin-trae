@@ -87,6 +87,12 @@ class ACPTests(unittest.TestCase):
             peer.initialize('0.1.0', self.events)
         self.assertEqual(caught.exception.code, 'incompatible_vendor')
 
+    def test_wrong_native_version_is_rejected_before_acp_start(self):
+        with self.assertRaises(Failure) as caught:
+            self.peer('wrong-native-version', initialize=False)
+        self.assertEqual(caught.exception.code, 'incompatible_vendor')
+        self.assertFalse((Path(self.directory.name) / 'native-process.json').exists())
+
     def test_auth_error_is_explicit_and_does_not_authenticate(self):
         peer = self.peer('auth')
         with self.assertRaises(NativeError) as caught:
