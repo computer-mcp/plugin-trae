@@ -15,6 +15,7 @@ import subprocess
 import sys
 import threading
 import time
+import tomllib
 import uuid
 
 MAX_FRAME = 1_048_576
@@ -404,6 +405,20 @@ def resolve_executable(explicit, environment_key, default):
     if not candidate or not os.path.isfile(candidate) or not os.access(candidate, os.X_OK):
         raise Failure('dependency_unavailable', f'Install {default} separately or configure --executable')
     return candidate
+
+
+def load_package(entry):
+    root = Path(entry).resolve().parent.parent
+    manifest = tomllib.loads((root/'computer-mcp-plugin.toml').read_text())
+    tree = json.loads((root/'cli-tree.json').read_text())
+    return manifest, tree
+
+
+def expected_version(tree):
+    expected = next((x.get('stdout') for x in tree.get('executable_checks', []) if x.get('args') == ['--version']), None)
+    if expected is None:
+        raise Failure('invalid_configuration', 'Package lacks its native version assertion')
+    return expected
 
 
 def verify_version(executable, expected, job, cwd, retain_process=None):

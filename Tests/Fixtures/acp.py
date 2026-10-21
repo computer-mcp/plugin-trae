@@ -6,11 +6,12 @@ import os
 import sys
 from pathlib import Path
 
+scenario = os.environ.get('TRAE_FIXTURE', 'normal')
 if sys.argv[1:] == ['--version']:
-    print('traecli 0.207.1 (public edition)')
+    version = '0.207.2' if scenario == 'wrong-native-version' else '0.207.1'
+    print(f'traecli {version} (public edition)')
     raise SystemExit(0)
 
-scenario = os.environ.get('TRAE_FIXTURE', 'normal')
 Path('native-process.json').write_text(json.dumps({'pid': os.getpid(), 'argv': sys.argv[1:]}))
 prompt_id = None
 permission_waiting = False
