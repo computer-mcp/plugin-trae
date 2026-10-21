@@ -18,7 +18,8 @@ that setting is verified as enabled and the published Release is immutable.
 Official catalog notification requires the owner's decision to make this
 repository public, admit it to the official catalog, and configure the
 `CATALOG_APP_CLIENT_ID` Actions variable and `CATALOG_APP_PRIVATE_KEY` secret.
-The notification workflow is inactive until those prerequisites are met.
+Until then the notification workflow can run, but it fails because those
+credentials are missing and the website does not admit the repository.
 
 ## Dry Run and Acceptance
 
