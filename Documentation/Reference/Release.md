@@ -1,60 +1,146 @@
 # Release
 
-Use [`.github/workflows/release.yml`](../../.github/workflows/release.yml) to
-release `trae.zip`. The workflow calls the pinned organization release workflow;
-the organization's
-[consumer guide](https://github.com/computer-mcp/.github/blob/master/Documentation/Reference/PluginRelease.md)
-describes its verification and recovery contract, and
-[VERSIONING.md](https://github.com/computer-mcp/.github/blob/master/VERSIONING.md)
-owns the shared release rules. Repository-specific acceptance requirements are
-in [Versioning and Release](../Architecture/VersioningAndRelease.md).
+Release status: [CI](https://github.com/computer-mcp/plugin-trae/blob/master/.github/workflows/ci.yml)
+builds candidate archives on pull requests, `master` pushes and manual runs.
+[`release.yml`](https://github.com/computer-mcp/plugin-trae/blob/master/.github/workflows/release.yml)
+implements dry runs and publication; native and host acceptance are manual.
 
-## Prerequisites
+The organization [VERSIONING](https://github.com/computer-mcp/.github/blob/master/VERSIONING.md)
+owns version rules, including tags, version choice and the changelog. This
+reference records this repository's version sources, compatibility, release
+procedure and checks. The shared
+[release workflow guide](https://github.com/computer-mcp/.github/blob/master/Documentation/Reference/PluginRelease.md)
+describes workflow verification and recovery.
 
-Before the first publication, the repository owner must enable GitHub release
-immutability in the repository settings. Publication refuses to proceed unless
-that setting is verified as enabled and the published Release is immutable.
+## Components and Version Sources
 
-Official catalog notification requires the owner's decision to make this
-repository public, admit it to the official catalog, and configure the
-`CATALOG_APP_CLIENT_ID` Actions variable and `CATALOG_APP_PRIVATE_KEY` secret.
-Until then the notification workflow can run, but it fails because those
-credentials are missing and the website does not admit the repository.
+| Shipped component | Version meaning | Version source | Mirrors and derived fields | Update and read-only check |
+| --- | --- | --- | --- | --- |
+| `trae.zip` plugin package | Package version | `version` in [`computer-mcp-plugin.toml`](../../computer-mcp-plugin.toml) | adapter `--version`, MCP server version, builder receipt, release tag, `release-receipt.json`, catalog entry | Edit the manifest; the adapter reads it at launch; run the Python tests |
 
-## Dry Run and Acceptance
+The archive contains the manifest, `bin/`, `skills/`, the README, license,
+notices and `Documentation/`. Tests, build scripts and workflows are excluded
+from the archive.
+
+## Compatibility Surface
+
+The package contributes a stdio MCP adapter and Skills.
+[Interface](Interface.md) owns its MCP tools and resources, ACP contract, session
+and turn handles, permission responses, bounded events and cleanup behavior.
+The manifest owns `plugin_api` and the minimum host, platform and architecture
+declarations in `[compatibility]`. Validate changes to those bounds against
+the selected host.
+
+## Dependencies and Verified Combinations
+
+The package uses the Python standard library only and requires Python 3.13 or
+newer on the host launch PATH. CI runs the tests on Python 3.13 and 3.14 and
+checks that 3.11 and 3.12 are rejected before any vendor process starts.
+
+`bin/trae_acp.py` pins the exact TRAE CLI version output and ACP agent identity,
+and the adapter checks both before creating or reconnecting a session. A
+different vendor version requires a reviewed update of those constants, verified
+with `Scripts/validate_native.py` against the real executable.
+
+`Scripts/validate_host.py` accepts only the reviewed Computer MCP host release
+it names. Supporting a newer host requires validating against it and updating
+that check. Fixture protocol, native handshake, exact-package interoperability
+and authenticated model behavior are separate evidence classes.
+
+## Derived Metadata and Drift Checks
+
+`Scripts/build_package.py` verifies the plugin ID and produces the same archive
+bytes from the same source. Its builder receipt prints the ID, version and
+SHA-256. `Tests/test_package.py` checks package determinism, runtime closure and
+the packaged manifest.
+
+`bin/plugin_runtime.py` is a byte-identical copy of the organization's canonical
+runtime. The `runtime` job in `ci.yml` verifies its digest against the pinned
+`plugin-runtime.yml`; runtime updates and that workflow pin move together, with
+the adapter tests passing.
+
+## Candidate, Acceptance and Publication
+
+Publication depends on the repository's GitHub release immutability setting.
+The shared workflow checks that setting before writing a Release.
+
+Catalog notification also depends on public repository visibility, admission to
+the official catalog, and configuration of the `CATALOG_APP_CLIENT_ID` Actions
+variable and `CATALOG_APP_PRIVATE_KEY` secret. Without those prerequisites,
+the notifier cannot complete catalog reconciliation.
+
+### Dry run and acceptance
 
 1. Obtain successful `ci.yml` push CI on `master` for the reviewed candidate
-   commit. The release caller selects exactly `trae-plugin-<full-commit-sha>-3.13`.
+   commit. CI uploads `trae-plugin-<full-commit-sha>-<python-version>` containing
+   `trae.zip` and `package-receipt.json`; the release caller selects exactly
+   `trae-plugin-<full-commit-sha>-3.13`.
 2. Dispatch `release.yml` with that commit as `ref` and `publish: false` (the
-   default). Inspect the `plugin-release-<run-id>-<attempt>` Actions artifact.
-   Its `assets/` directory contains the verified `trae.zip`,
-   `release-receipt.json` and `SHA256SUMS`. The workflow rebuilds the archive and
-   compares it byte for byte with CI. An untagged dry run reports the signed
-   annotated version tag still required for publication.
-3. Perform the repository's native handshake and exact archive host acceptance.
-   Record the commands, archive digest, native and host versions, results and
-   limits in a draft Release's notes, targeting the full candidate commit SHA.
+   default). It rebuilds with `python3 Scripts/build_package.py` and requires
+   byte-identical archives. Inspect the `plugin-release-<run-id>-<attempt>`
+   Actions artifact: `assets/` contains the verified `trae.zip`,
+   `release-receipt.json` and `SHA256SUMS`. An untagged dry run reports the
+   signed annotated version tag still required for publication.
+3. Run `Scripts/validate_native.py` for the native handshake and
+   `Scripts/validate_host.py` for isolated host acceptance of that exact
+   archive, using the commands below. Neither check sends a model prompt.
+   Record commands, archive digest, native and host versions, results and limits
+   in a draft Release's notes, targeting the full candidate commit SHA.
    Distinguish fixture, non-model native, host and authenticated model evidence;
-   the package checks do not establish account access or model behavior.
+   these package checks do not establish account access, model behavior or
+   production installation.
 
-## Publication and Recovery
+### Publish
 
-Create the signed annotated `vX.Y.Z` tag on the accepted commit, with the version
-matching `computer-mcp-plugin.toml`. Dispatch `release.yml` with that tag as
+Create the version tag that [VERSIONING](https://github.com/computer-mcp/.github/blob/master/VERSIONING.md) requires on the accepted commit, with the version matching
+`computer-mcp-plugin.toml`. Dispatch `release.yml` with that tag as
 `ref` and `publish: true`. The reusable workflow verifies the source, signature,
 manifest and CI provenance, rebuilds and compares the archive, then completes
 and publishes the draft with `trae.zip`, `release-receipt.json` and `SHA256SUMS`.
 The CI builder's `package-receipt.json` remains build metadata.
 
+### Catalog notification
+
 Only when `publish` is true and the reusable workflow reports `published` does
 the dependent job call `notify-catalog.yml`. Only that job receives the catalog
-secret. Dry runs do not request catalog reconciliation.
+secret. Dry runs do not request catalog reconciliation. For a notification
+failure, rerun only that job or manually dispatch `notify-catalog.yml`, then
+verify the returned central run's deployment separately.
+
+## Evidence Reuse and Invalidation
+
+The CI artifact name identifies the source commit and Python version. The release
+workflow verifies CI provenance and artifact digests; `release-receipt.json`
+records the commit, CI run and attempt, artifact digest and archive SHA-256.
+
+An archive with the accepted digest keeps its archive acceptance for the tested
+combination. Reuse of manual results is reviewed against the native dependency,
+selected host, check definitions and relevant environment recorded with them.
+Changes to packaged files produce a new archive and require the affected checks
+again. A check-only change can reuse unchanged archive bytes with fresh affected
+checks. Source tests do not replace installation, native or authenticated
+execution evidence. Keep failed-check output and result limits with the manual
+acceptance record.
+
+## Entry Points and Artifact Retention
+
+| Operation | Existing command or explicit manual procedure | Required access |
+| --- | --- | --- |
+| Version update and check | Edit `computer-mcp-plugin.toml`; `python3 -m unittest discover -s Tests -p 'test_*.py'` | Local checkout |
+| Candidate validation and build | `ci.yml`; locally `python3 Scripts/build_package.py dist` | CI or local checkout |
+| Native acceptance | `python3 Scripts/validate_native.py --executable <trae-cli> --output <new-directory>` | User-installed native executable |
+| Exact archive host acceptance | `python3 Scripts/validate_host.py --host <computer-mcp> --archive dist/trae.zip --output <new-directory>` | Reviewed host binary and candidate archive |
+| Acceptance and publication | Manual checks above; dispatch `release.yml`, dry run first | Repository Actions; publication also needs a signing key and release write access |
+| Status and interrupted-run recovery | Inspect CI or `release.yml`; follow [Retry](#retry) | Repository Actions |
+| Cleanup | Delete obsolete local output and evidence directories | Local checkout |
+
+The builder refuses to overwrite a different archive, and both validation
+scripts require a new output directory. Use ignored `dist/` or `.build/` paths
+for local outputs, and remove them after acceptance unless retained evidence is
+needed. CI sets no per-artifact retention override.
+
+### Retry
 
 For interrupted publication, use **Re-run failed jobs** and follow the shared
-consumer guide's recovery procedure. A draft's complete receipt freezes its
-provenance; resolve asset conflicts before retrying. If recorded CI artifacts
-are unavailable, delete the unpublished draft, obtain fresh successful CI and
-dispatch again. Public releases are verified without modification.
-
-If catalog notification fails, rerun only that job or manually dispatch
-`notify-catalog.yml`. Verify the returned central run's deployment separately.
+[recovery guide](https://github.com/computer-mcp/.github/blob/master/Documentation/Reference/PluginRelease.md#run-and-recover)
+for frozen provenance, asset conflicts and unavailable source artifacts.
