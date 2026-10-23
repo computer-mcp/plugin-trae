@@ -19,7 +19,9 @@ describes workflow verification and recovery.
 | `trae.zip` plugin package | Package version | `version` in [`computer-mcp-plugin.toml`](../../computer-mcp-plugin.toml) | adapter `--version`, MCP server version, builder receipt, release tag, `release-receipt.json`, catalog entry | Edit the manifest; the adapter reads it at launch; run the Python tests |
 
 The archive contains the manifest, `bin/`, `skills/`, the README, license,
-notices and `docs/`. Tests, build scripts and workflows are excluded
+notices, `CONTRIBUTING.md`, `docs/`, and the README images
+`.github/assets/logo/logo-light.png` and `.github/assets/logo/logo-dark.png`.
+Tests, build scripts and workflows are excluded
 from the archive.
 
 ## Compatibility Surface

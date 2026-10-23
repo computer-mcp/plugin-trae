@@ -15,6 +15,9 @@ INCLUDE = (
     "bin",
     "skills",
     "README.md",
+    "CONTRIBUTING.md",
+    ".github/assets/logo/logo-light.png",
+    ".github/assets/logo/logo-dark.png",
     "LICENSE",
     "THIRD_PARTY_NOTICES.md",
     "docs",
@@ -29,7 +32,9 @@ def package_bytes(root: Path):
     while pending:
         path = pending.pop()
         relative = path.relative_to(root)
-        if any(part.startswith(".") or part == "__pycache__" for part in relative.parts) or path.suffix in (".pyc", ".pyo"):
+        if (relative.as_posix() not in INCLUDE and any(
+            part.startswith(".") or part == "__pycache__" for part in relative.parts
+        )) or path.suffix in (".pyc", ".pyo"):
             continue
         count += 1
         if count > 512:
