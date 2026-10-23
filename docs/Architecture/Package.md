@@ -9,7 +9,7 @@ Codex protocol projection is involved.
 The private `bin/plugin_runtime.py` provides bounded MCP I/O, schema validation,
 event retention and POSIX process supervision. It is copied from the
 organization's first-party canonical runtime in
-[`PluginRuntime/`](https://github.com/computer-mcp/.github/tree/master/PluginRuntime)
+[`plugin-runtime/`](https://github.com/computer-mcp/github-workflows/tree/master/plugin-runtime)
 and is shipped within this package. CI checks it against the pinned organization
 workflow. It does not import another installed plugin.
 Python's standard library provides these mechanisms without a new dependency

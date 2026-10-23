@@ -70,17 +70,17 @@ Use this check:
 
 - Before changing versions, dependencies, packaging or release workflows, read
   the [organization VERSIONING](https://github.com/computer-mcp/.github/blob/master/VERSIONING.md)
-  for version rules and `Documentation/Reference/Release.md` for release facts
+  for version rules and `docs/Reference/Release.md` for release facts
   and check entry points.
 
-- For repository-native documentation placement, read `Documentation/README.md`
+- For repository-native documentation placement, read `docs/README.md`
   before editing.
 - For current canonical structure, read
-  `Documentation/Architecture/README.md` and the relevant architecture files.
-- For design-in-progress, use `Documentation/Proposals/*` when that subtree is
+  `docs/Architecture/README.md` and the relevant architecture files.
+- For design-in-progress, use `docs/Proposals/*` when that subtree is
   present.
-- For change history, consult `Documentation/Decisions/*`,
-  `Documentation/Migrations/*`, and `Documentation/Archive/*` when those
+- For change history, consult `docs/Decisions/*`,
+  `docs/Migrations/*`, and `docs/Archive/*` when those
   subtrees are present.
 - For GitHub-facing collaboration files, use `.github/` and root governance
   files.
@@ -92,10 +92,10 @@ Use this check:
 - `AGENTS.md` is the agent guide: first-principles guardrails, task
   route, authority boundaries, and boundary guardrails.
 - `README`-class files index scope and placement.
-- `Documentation/Architecture/*` is current truth.
-- `Documentation/Proposals/*` is proposal space when that subtree is present.
-- `Documentation/Decisions/*`, `Documentation/Migrations/*`, and
-  `Documentation/Archive/*` are history when those subtrees are present.
+- `docs/Architecture/*` is current truth.
+- `docs/Proposals/*` is proposal space when that subtree is present.
+- `docs/Decisions/*`, `docs/Migrations/*`, and
+  `docs/Archive/*` are history when those subtrees are present.
 - `.github/*` is GitHub-facing governance.
 
 ## Boundary Guardrails
@@ -113,8 +113,8 @@ and operating guidance. Keep temporary implementation notes, local evidence,
 local paths, run-specific artifacts, and historical comparison notes out of
 README files, Reference docs, API docs, and bundled user-facing skills. Promote
 only accepted decision records into
-`Documentation/Decisions/*` and durable transition or cutover records into
-`Documentation/Migrations/*`.
+`docs/Decisions/*` and durable transition or cutover records into
+`docs/Migrations/*`.
 
 Use this decision test:
 
@@ -147,11 +147,11 @@ source of truth instead of a literal value.
 - Keep Agent Guide and Index separate.
 - Keep current truth out of proposal and history subtrees when they are
   present.
-- Keep GitHub collaboration configuration out of `Documentation/`.
+- Keep GitHub collaboration configuration out of `docs/`.
 
 ## Repository Guardrails
 
-Read README.md, computer-mcp-plugin.toml and Documentation/Reference/Interface.md before editing.
+Read README.md, computer-mcp-plugin.toml and docs/Reference/Interface.md before editing.
 
 This repository owns an independent stdio MCP adapter for the documented TRAE ACP interface. Keep vendor installation, credentials, account entitlement and saved sessions user-owned. Do not bundle the vendor binary, automatically log in, or use model prompts for package validation.
 
@@ -160,13 +160,3 @@ Keep protocol handling private to this adapter, with explicit capabilities and n
 Use bounded streams, events, pending requests and owned process cleanup. Retained work and continuation metadata must describe actual resources, including uncertain cleanup. Do not erase active work to update configuration.
 
 Use Python standard library unless a dependency removes demonstrated complexity. Validate unit and process fixtures, pinned native non-model protocol, exact deterministic archive and host package/doctor integration. Report authenticated model evidence separately. Preserve immutable releases.
-
-## Brand delivery
-
-The organization `.github` repository owns the design system and renders every
-image; the main Computer MCP repository owns ProductIdentity. Imported
-`Documentation/Brand/header-light.png` and `header-dark.png` travel with the
-packaged manual; `.github/brand/social.png` supplies the repository preview.
-`.github/brand/brand.lock.json` binds them to the organization exports, and CI
-verifies it with the shared brand-check workflow. Update imports with the
-organization repository's `python3 Brand/brand.py sync`.
