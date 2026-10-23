@@ -37,7 +37,7 @@ def wait_for(operation, predicate):
     raise AssertionError('Host did not reach the expected owned state')
 
 
-def configuration(package, workspace, readonly=False):
+def configuration(package, project, readonly=False):
     q = json.dumps
     return f'''schema_version = 1
 [server]
@@ -45,7 +45,7 @@ name = "trae-package-acceptance"
 [runtime]
 caller = "local-mcp"
 profile = "validation"
-workspace_id = "primary"
+project_id = "primary"
 [policy]
 default_timeout_ms = 20000
 max_output_bytes = 1048576
@@ -55,13 +55,13 @@ id = "validation"
 mode = "{'read-only' if readonly else 'local-full-access'}"
 confirmation_policy = "never"
 capabilities = ["*"]
-workspaces = ["primary"]
+projects = ["primary"]
 allowed_callers = ["local-mcp"]
 full_shell_enabled = {'false' if readonly else 'true'}
-[[workspaces]]
+[[projects]]
 id = "primary"
 display_name = "Isolated ACP fixture"
-path = {q(str(workspace))}
+path = {q(str(project))}
 [[mcp.servers]]
 id = "trae-adapter"
 transport = "stdio"
@@ -92,14 +92,14 @@ def main():
     checks = {}
     with tempfile.TemporaryDirectory(prefix='computer-mcp-trae-package-') as temporary:
         private = Path(temporary)
-        home, workspace = private / 'home', private / 'workspace'
-        home.mkdir(); workspace.mkdir()
+        home, project = private / 'home', private / 'project'
+        home.mkdir(); project.mkdir()
         environment = {'HOME': str(home), 'TRAE_HOME': str(home / 'trae'), 'TRAE_FIXTURE': 'permission',
                        'PYTHONDONTWRITEBYTECODE': '1', 'LANG': 'en_US.UTF-8',
                        'PATH': os.pathsep.join([str(Path(sys.executable).parent), '/usr/bin', '/bin', '/usr/sbin', '/sbin'])}
 
         def command(argv):
-            value = subprocess.run([str(host), *argv], cwd=workspace, env=environment,
+            value = subprocess.run([str(host), *argv], cwd=project, env=environment,
                                    capture_output=True, timeout=90)
             require(value.returncode == 0, value.stderr.decode(errors='replace')[:4096])
             return value.stdout
@@ -119,9 +119,9 @@ def main():
                 'Manifest bytes differ after extraction')
         require(os.access(package / 'bin/trae-mcp-adapter', os.X_OK), 'Executable mode was lost')
         config = private / 'gateway.toml'
-        config.write_text(configuration(package, workspace))
+        config.write_text(configuration(package, project))
         (args.output / 'configuration.txt').write_bytes(command(['config', 'validate', '--config', str(config)]))
-        client = Client(str(workspace), environment, [str(host), 'serve', 'stdio', '--config', str(config)])
+        client = Client(str(project), environment, [str(host), 'serve', 'stdio', '--config', str(config)])
         try:
             catalog = client.request('tools/list')['result']['tools']
             native = [t for t in catalog if t['name'].startswith('trae.')]
@@ -139,7 +139,7 @@ def main():
             turn = checked(client, 'trae.session.prompt', {'session_handle': session, 'prompt': 'fixture'})['turn_id']
             permission = wait_for(lambda: checked(client, 'trae.permissions.list', {'session_handle': session}),
                                   lambda value: bool(value['requests']))['requests'][0]
-            require(not (workspace / 'permission-outcome.json').exists(), 'Native permission was answered implicitly')
+            require(not (project / 'permission-outcome.json').exists(), 'Native permission was answered implicitly')
             checked(client, 'trae.permissions.respond', {'session_handle': session, 'permission_id': permission['permission_id'], 'option_id': 'reject'})
             result = wait_for(lambda: checked(client, 'trae.turn.result', {'turn_id': turn}), lambda value: value['completed'])
             require(result['native']['stopReason'] == 'end_turn', 'Native turn did not settle')
@@ -148,17 +148,17 @@ def main():
             require(closed['cleanup_confirmed'], 'Native cleanup was not confirmed')
             checked(client, 'trae.session.release', {'session_handle': session})
             checks['released_work'] = ownership(0)
-            pid = json.loads((workspace / 'native-process.json').read_text())['pid']
+            pid = json.loads((project / 'native-process.json').read_text())['pid']
             wait_stopped([pid])
         finally:
             client.close()
-        readonly_workspace = private / 'readonly'; readonly_workspace.mkdir()
-        config.write_text(configuration(package, readonly_workspace, readonly=True))
-        client = Client(str(readonly_workspace), environment, [str(host), 'serve', 'stdio', '--config', str(config)])
+        readonly_project = private / 'readonly'; readonly_project.mkdir()
+        config.write_text(configuration(package, readonly_project, readonly=True))
+        client = Client(str(readonly_project), environment, [str(host), 'serve', 'stdio', '--config', str(config)])
         try:
             result = client.call('trae.session.open')
             require('error' in result or result['result'].get('isError'), 'Read-only host admitted native execution')
-            require(not (readonly_workspace / 'native-process.json').exists(), 'Denied execution started the native process')
+            require(not (readonly_project / 'native-process.json').exists(), 'Denied execution started the native process')
             checks['host_risk_floor'] = 'passed'
         finally:
             client.close()

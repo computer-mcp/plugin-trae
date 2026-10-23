@@ -11,7 +11,7 @@ separately, and TRAE authentication must already be configured by the user.
 Do not install, log in, create credentials or invoke a model merely to check
 package availability.
 
-1. Open a session in the host-selected workspace. Use `new`, or provide the
+1. Open a session in the host-selected project. Use `new`, or provide the
    explicit native session ID for `load`, `resume` or `fork`. Poll status until
    ready; report authentication or compatibility failures directly.
 2. Start the requested prompt and retain both the adapter session handle and
