@@ -9,7 +9,7 @@ The organization [VERSIONING](https://github.com/computer-mcp/.github/blob/maste
 owns version rules, including tags, version choice and the changelog. This
 reference records this repository's version sources, compatibility, release
 procedure and checks. The shared
-[release workflow guide](https://github.com/computer-mcp/.github/blob/master/Documentation/Reference/PluginRelease.md)
+[release workflow guide](https://github.com/computer-mcp/github-workflows/blob/master/docs/plugin-release.md)
 describes workflow verification and recovery.
 
 ## Components and Version Sources
@@ -64,11 +64,6 @@ the adapter tests passing.
 Publication depends on the repository's GitHub release immutability setting.
 The shared workflow checks that setting before writing a Release.
 
-Catalog notification also depends on public repository visibility, admission to
-the official catalog, and configuration of the `CATALOG_APP_CLIENT_ID` Actions
-variable and `CATALOG_APP_PRIVATE_KEY` secret. Without those prerequisites,
-the notifier cannot complete catalog reconciliation.
-
 ### Dry run and acceptance
 
 1. Obtain successful `ci.yml` push CI on `master` for the reviewed candidate
@@ -98,14 +93,6 @@ Create the version tag that [VERSIONING](https://github.com/computer-mcp/.github
 manifest and CI provenance, rebuilds and compares the archive, then completes
 and publishes the draft with `trae.zip`, `release-receipt.json` and `SHA256SUMS`.
 The CI builder's `package-receipt.json` remains build metadata.
-
-### Catalog notification
-
-Only when `publish` is true and the reusable workflow reports `published` does
-the dependent job call `notify-catalog.yml`. Only that job receives the catalog
-secret. Dry runs do not request catalog reconciliation. For a notification
-failure, rerun only that job or manually dispatch `notify-catalog.yml`, then
-verify the returned central run's deployment separately.
 
 ## Evidence Reuse and Invalidation
 
@@ -142,5 +129,5 @@ needed. CI sets no per-artifact retention override.
 ### Retry
 
 For interrupted publication, use **Re-run failed jobs** and follow the shared
-[recovery guide](https://github.com/computer-mcp/.github/blob/master/Documentation/Reference/PluginRelease.md#run-and-recover)
+[recovery guide](https://github.com/computer-mcp/github-workflows/blob/master/docs/plugin-release.md#run-and-recover)
 for frozen provenance, asset conflicts and unavailable source artifacts.
