@@ -15,7 +15,7 @@ class Client:
     def __init__(self, directory, environment=None, command=None):
         env = dict(os.environ) if command is None else {}
         env.update(environment or {})
-        env['TRAE_CLI_EXECUTABLE'] = str(ROOT/'Tests/Fixtures/acp.py')
+        env['TRAE_CLI_EXECUTABLE'] = str(ROOT/'tests/Fixtures/acp.py')
         self.process = subprocess.Popen(command or [sys.executable,str(ROOT/f'bin/{VENDOR}-mcp-adapter')],cwd=directory,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
         self.buffer = bytearray()
         self.serial = 1

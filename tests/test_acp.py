@@ -22,7 +22,7 @@ class ACPTests(unittest.TestCase):
 
     def peer(self, scenario='normal', initialize=True):
         with patch.dict(os.environ, {'TRAE_FIXTURE': scenario}):
-            peer = ACPPeer(str(ROOT / 'Tests/Fixtures/acp.py'), self.directory.name)
+            peer = ACPPeer(str(ROOT / 'tests/Fixtures/acp.py'), self.directory.name)
         self.addCleanup(peer.close)
         if initialize:
             peer.initialize('0.1.0', self.events)

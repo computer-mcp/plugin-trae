@@ -12,7 +12,7 @@ import time
 import tomllib
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / 'Tests'))
+sys.path.insert(0, str(ROOT / 'tests'))
 from support import Client, wait_stopped
 
 
@@ -66,7 +66,7 @@ path = {q(str(workspace))}
 id = "trae-adapter"
 transport = "stdio"
 command = {q(str(package / 'bin/trae-mcp-adapter'))}
-args = ["--executable", {q(str(ROOT / 'Tests/Fixtures/acp.py'))}]
+args = ["--executable", {q(str(ROOT / 'tests/Fixtures/acp.py'))}]
 exposure = "reexport"
 prefix = ""
 allow_any_tool = true

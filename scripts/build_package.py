@@ -17,7 +17,7 @@ INCLUDE = (
     "README.md",
     "LICENSE",
     "THIRD_PARTY_NOTICES.md",
-    "Documentation",
+    "docs",
 )
 
 

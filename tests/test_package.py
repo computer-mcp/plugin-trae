@@ -7,7 +7,7 @@ import unittest
 import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
-spec = importlib.util.spec_from_file_location('package', ROOT / 'Scripts/build_package.py')
+spec = importlib.util.spec_from_file_location('package', ROOT / 'scripts/build_package.py')
 package = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(package)
 
@@ -25,7 +25,7 @@ class PackageTests(unittest.TestCase):
             self.assertTrue({'bin/trae-mcp-adapter', 'bin/trae_acp.py', 'bin/trae_sessions.py',
                              'bin/plugin_runtime.py', 'skills/trae/SKILL.md'} <= set(archive.namelist()))
             self.assertEqual(stat.S_IMODE(archive.getinfo('bin/trae-mcp-adapter').external_attr >> 16), 0o755)
-            self.assertFalse(any('Tests/' in name or '__pycache__' in name or name.endswith('.pyc') for name in archive.namelist()))
+            self.assertFalse(any('tests/' in name or '__pycache__' in name or name.endswith('.pyc') for name in archive.namelist()))
 
     def test_packaging_rejects_links(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -19,7 +19,7 @@ describes workflow verification and recovery.
 | `trae.zip` plugin package | Package version | `version` in [`computer-mcp-plugin.toml`](../../computer-mcp-plugin.toml) | adapter `--version`, MCP server version, builder receipt, release tag, `release-receipt.json`, catalog entry | Edit the manifest; the adapter reads it at launch; run the Python tests |
 
 The archive contains the manifest, `bin/`, `skills/`, the README, license,
-notices and `Documentation/`. Tests, build scripts and workflows are excluded
+notices and `docs/`. Tests, build scripts and workflows are excluded
 from the archive.
 
 ## Compatibility Surface
@@ -40,18 +40,18 @@ checks that 3.11 and 3.12 are rejected before any vendor process starts.
 `bin/trae_acp.py` pins the exact TRAE CLI version output and ACP agent identity,
 and the adapter checks both before creating or reconnecting a session. A
 different vendor version requires a reviewed update of those constants, verified
-with `Scripts/validate_native.py` against the real executable.
+with `scripts/validate_native.py` against the real executable.
 
-`Scripts/validate_host.py` accepts only the reviewed Computer MCP host release
+`scripts/validate_host.py` accepts only the reviewed Computer MCP host release
 it names. Supporting a newer host requires validating against it and updating
 that check. Fixture protocol, native handshake, exact-package interoperability
 and authenticated model behavior are separate evidence classes.
 
 ## Derived Metadata and Drift Checks
 
-`Scripts/build_package.py` verifies the plugin ID and produces the same archive
+`scripts/build_package.py` verifies the plugin ID and produces the same archive
 bytes from the same source. Its builder receipt prints the ID, version and
-SHA-256. `Tests/test_package.py` checks package determinism, runtime closure and
+SHA-256. `tests/test_package.py` checks package determinism, runtime closure and
 the packaged manifest.
 
 `bin/plugin_runtime.py` is a byte-identical copy of the organization's canonical
@@ -71,13 +71,13 @@ The shared workflow checks that setting before writing a Release.
    `trae.zip` and `package-receipt.json`; the release caller selects exactly
    `trae-plugin-<full-commit-sha>-3.13`.
 2. Dispatch `release.yml` with that commit as `ref` and `publish: false` (the
-   default). It rebuilds with `python3 Scripts/build_package.py` and requires
+   default). It rebuilds with `python3 scripts/build_package.py` and requires
    byte-identical archives. Inspect the `plugin-release-<run-id>-<attempt>`
    Actions artifact: `assets/` contains the verified `trae.zip`,
    `release-receipt.json` and `SHA256SUMS`. An untagged dry run reports the
    signed annotated version tag still required for publication.
-3. Run `Scripts/validate_native.py` for the native handshake and
-   `Scripts/validate_host.py` for isolated host acceptance of that exact
+3. Run `scripts/validate_native.py` for the native handshake and
+   `scripts/validate_host.py` for isolated host acceptance of that exact
    archive, using the commands below. Neither check sends a model prompt.
    Record commands, archive digest, native and host versions, results and limits
    in a draft Release's notes, targeting the full candidate commit SHA.
@@ -113,10 +113,10 @@ acceptance record.
 
 | Operation | Existing command or explicit manual procedure | Required access |
 | --- | --- | --- |
-| Version update and check | Edit `computer-mcp-plugin.toml`; `python3 -m unittest discover -s Tests -p 'test_*.py'` | Local checkout |
-| Candidate validation and build | `ci.yml`; locally `python3 Scripts/build_package.py dist` | CI or local checkout |
-| Native acceptance | `python3 Scripts/validate_native.py --executable <trae-cli> --output <new-directory>` | User-installed native executable |
-| Exact archive host acceptance | `python3 Scripts/validate_host.py --host <computer-mcp> --archive dist/trae.zip --output <new-directory>` | Reviewed host binary and candidate archive |
+| Version update and check | Edit `computer-mcp-plugin.toml`; `python3 -m unittest discover -s tests -p 'test_*.py'` | Local checkout |
+| Candidate validation and build | `ci.yml`; locally `python3 scripts/build_package.py dist` | CI or local checkout |
+| Native acceptance | `python3 scripts/validate_native.py --executable <trae-cli> --output <new-directory>` | User-installed native executable |
+| Exact archive host acceptance | `python3 scripts/validate_host.py --host <computer-mcp> --archive dist/trae.zip --output <new-directory>` | Reviewed host binary and candidate archive |
 | Acceptance and publication | Manual checks above; dispatch `release.yml`, dry run first | Repository Actions; publication also needs a signing key and release write access |
 | Status and interrupted-run recovery | Inspect CI or `release.yml`; follow [Retry](#retry) | Repository Actions |
 | Cleanup | Delete obsolete local output and evidence directories | Local checkout |
