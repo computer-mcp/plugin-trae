@@ -1,6 +1,9 @@
-.agent/
 .build/
 dist/
 __pycache__/
 *.py[cod]
 .DS_Store
+/.agent/*
+!/.agent/instructions/
+!/.agent/agents.json
+!/.agent/agents.resolved
