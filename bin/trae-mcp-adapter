@@ -6,11 +6,21 @@ if sys.version_info < (3, 13):
     raise SystemExit('This plugin requires Python 3.13+ on the host launch PATH')
 
 import argparse
+import os
 from pathlib import Path
 import tomllib
 
 from plugin_runtime import Failure, MCPServer, resolve_executable
 from trae_sessions import Trae
+from trae_vendor_execution import CAPABILITY, VendorChannel
+
+
+class ManagedTraeMCPServer(MCPServer):
+    def emit(self, message):
+        result = message.get('result')
+        if self.initialized and isinstance(result, dict) and 'protocolVersion' in result:
+            result['capabilities']['experimental'] = {CAPABILITY: True}
+        super().emit(message)
 
 
 def main():
@@ -19,14 +29,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--executable', help='Absolute path to the user-installed supported TRAE CLI')
     parser.add_argument('--version', action='version', version=manifest['version'])
+    parser.add_argument('--host-vendor-execution', action='store_true', help=argparse.SUPPRESS)
     arguments = parser.parse_args()
+    channel = None
     try:
-        executable = resolve_executable(arguments.executable, 'TRAE_CLI_EXECUTABLE', 'traecli')
-        adapter = Trae(executable, manifest['version'])
-        MCPServer('trae', manifest['version'], adapter.tools(), adapter.shutdown, adapter.work_resources).serve()
+        managed = arguments.host_vendor_execution or 'COMPUTER_MCP_HOST_CONTEXT' in os.environ
+        channel = VendorChannel() if managed else None
+        executable = None if managed else resolve_executable(
+            arguments.executable, 'TRAE_CLI_EXECUTABLE', 'traecli')
+        adapter = Trae(executable, manifest['version'], channel=channel)
+        server = ManagedTraeMCPServer if managed else MCPServer
+        server('trae', manifest['version'], adapter.tools(), adapter.shutdown, adapter.work_resources).serve()
     except Failure as error:
         print(f'{error.code}: {error}', file=sys.stderr)
         return 1
+    finally:
+        if channel is not None:
+            channel.close()
     return 0
 
 

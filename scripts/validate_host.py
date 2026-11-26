@@ -1,4 +1,7 @@
-"""Accept an exact archive through an isolated Computer MCP host using fixtures."""
+"""Validate exact archive extraction with an explicit standalone host binary.
+
+Reviewed provider authority and deterministic execution belong to validate_host_source.py.
+"""
 
 import argparse
 import hashlib
@@ -8,12 +11,9 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-import time
 import tomllib
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / 'tests'))
-from support import Client, wait_stopped
 
 
 def require(value, message):
@@ -21,63 +21,10 @@ def require(value, message):
         raise AssertionError(message)
 
 
-def checked(client, name, arguments=None):
-    result = client.call(name, arguments or {}, timeout=20)
-    require('error' not in result and not result['result'].get('isError'), 'Tool failed: ' + name + ' ' + json.dumps(result)[:4096])
-    return Client.value(result)
-
-
-def wait_for(operation, predicate):
-    end = time.monotonic() + 15
-    while time.monotonic() < end:
-        value = operation()
-        if predicate(value):
-            return value
-        time.sleep(.03)
-    raise AssertionError('Host did not reach the expected owned state')
-
-
-def configuration(package, project, readonly=False):
-    q = json.dumps
-    return f'''schema_version = 1
-[server]
-name = "trae-package-acceptance"
-[runtime]
-caller = "local-mcp"
-profile = "validation"
-project_id = "primary"
-[policy]
-default_timeout_ms = 20000
-max_output_bytes = 1048576
-shell_enabled = false
-[[profiles]]
-id = "validation"
-mode = "{'read-only' if readonly else 'local-full-access'}"
-confirmation_policy = "never"
-capabilities = ["*"]
-projects = ["primary"]
-allowed_callers = ["local-mcp"]
-full_shell_enabled = {'false' if readonly else 'true'}
-[[projects]]
-id = "primary"
-display_name = "Isolated ACP fixture"
-path = {q(str(project))}
-[[mcp.servers]]
-id = "trae-adapter"
-transport = "stdio"
-command = {q(str(package / 'bin/trae-mcp-adapter'))}
-args = ["--executable", {q(str(ROOT / 'tests/Fixtures/acp.py'))}]
-exposure = "reexport"
-prefix = ""
-allow_any_tool = true
-capabilities = ["tools", "resources"]
-startup_timeout_ms = 10000
-request_timeout_ms = 20000
-[skills]
-enabled = false
-[builtin]
-enabled = []
-'''
+def verify_extraction(package, manifest):
+    require((package / 'computer-mcp-plugin.toml').read_bytes() == manifest,
+            'Manifest bytes differ after extraction')
+    require(os.access(package / 'bin/trae-mcp-adapter', os.X_OK), 'Executable mode was lost')
 
 
 def main():
@@ -89,12 +36,11 @@ def main():
     host, archive = args.host.resolve(strict=True), args.archive.resolve(strict=True)
     args.output.mkdir(parents=True, exist_ok=False)
     manifest = tomllib.loads((ROOT / 'computer-mcp-plugin.toml').read_text())
-    checks = {}
     with tempfile.TemporaryDirectory(prefix='computer-mcp-trae-package-') as temporary:
         private = Path(temporary)
         home, project = private / 'home', private / 'project'
         home.mkdir(); project.mkdir()
-        environment = {'HOME': str(home), 'TRAE_HOME': str(home / 'trae'), 'TRAE_FIXTURE': 'permission',
+        environment = {'HOME': str(home), 'TRAE_HOME': str(home / 'trae'), 'TRAE_FIXTURE': 'normal',
                        'PYTHONDONTWRITEBYTECODE': '1', 'LANG': 'en_US.UTF-8',
                        'PATH': os.pathsep.join([str(Path(sys.executable).parent), '/usr/bin', '/bin', '/usr/sbin', '/sbin'])}
 
@@ -105,7 +51,6 @@ def main():
             return value.stdout
 
         version = command(['--version']).decode().strip()
-        require(version.startswith('0.1.0 '), 'This acceptance requires the reviewed 0.1.0 host')
         inputs = private / 'inputs'; inputs.mkdir()
         (inputs / 'trae.zip').write_bytes(archive.read_bytes())
         archive_hash = hashlib.sha256(archive.read_bytes()).hexdigest()
@@ -115,56 +60,11 @@ def main():
                              str(private / 'packages'), '--architectures', 'arm64'])
         (args.output / 'archive-validation.json').write_bytes(validated)
         package = private / 'packages/trae'
-        require((package / 'computer-mcp-plugin.toml').read_bytes() == (ROOT / 'computer-mcp-plugin.toml').read_bytes(),
-                'Manifest bytes differ after extraction')
-        require(os.access(package / 'bin/trae-mcp-adapter', os.X_OK), 'Executable mode was lost')
-        config = private / 'gateway.toml'
-        config.write_text(configuration(package, project))
-        (args.output / 'configuration.txt').write_bytes(command(['config', 'validate', '--config', str(config)]))
-        client = Client(str(project), environment, [str(host), 'serve', 'stdio', '--config', str(config)])
-        try:
-            catalog = client.request('tools/list')['result']['tools']
-            native = [t for t in catalog if t['name'].startswith('trae.')]
-            require(len(native) == 13, 'Host did not expose the complete adapter tool inventory')
-            require(all('io.github.computer-mcp/work' not in t.get('_meta', {}) for t in native),
-                    'Connection-local work declaration escaped through gateway reexport')
-            (args.output / 'catalog.json').write_text(json.dumps(native, indent=2) + '\n')
-
-            def ownership(count):
-                return wait_for(lambda: checked(client, 'mcp.servers.status', {'server': 'trae-adapter'})['servers'][0]['connection']['provider_work'],
-                    lambda value: value['resource_count'] == count and value['unsettled_invocation_count'] == 0 and not value['observation_pending'])
-
-            session = checked(client, 'trae.session.open')['session_handle']
-            wait_for(lambda: checked(client, 'trae.session.status', {'session_handle': session}), lambda value: value['state'] == 'ready')
-            turn = checked(client, 'trae.session.prompt', {'session_handle': session, 'prompt': 'fixture'})['turn_id']
-            permission = wait_for(lambda: checked(client, 'trae.permissions.list', {'session_handle': session}),
-                                  lambda value: bool(value['requests']))['requests'][0]
-            require(not (project / 'permission-outcome.json').exists(), 'Native permission was answered implicitly')
-            checked(client, 'trae.permissions.respond', {'session_handle': session, 'permission_id': permission['permission_id'], 'option_id': 'reject'})
-            result = wait_for(lambda: checked(client, 'trae.turn.result', {'turn_id': turn}), lambda value: value['completed'])
-            require(result['native']['stopReason'] == 'end_turn', 'Native turn did not settle')
-            checks['retained_work'] = ownership(2)
-            closed = checked(client, 'trae.session.close', {'session_handle': session})
-            require(closed['cleanup_confirmed'], 'Native cleanup was not confirmed')
-            checked(client, 'trae.session.release', {'session_handle': session})
-            checks['released_work'] = ownership(0)
-            pid = json.loads((project / 'native-process.json').read_text())['pid']
-            wait_stopped([pid])
-        finally:
-            client.close()
-        readonly_project = private / 'readonly'; readonly_project.mkdir()
-        config.write_text(configuration(package, readonly_project, readonly=True))
-        client = Client(str(readonly_project), environment, [str(host), 'serve', 'stdio', '--config', str(config)])
-        try:
-            result = client.call('trae.session.open')
-            require('error' in result or result['result'].get('isError'), 'Read-only host admitted native execution')
-            require(not (readonly_project / 'native-process.json').exists(), 'Denied execution started the native process')
-            checks['host_risk_floor'] = 'passed'
-        finally:
-            client.close()
-    receipt = {'evidence_class': 'exact-package-isolated-host-fixture', 'version': manifest['version'],
+        verify_extraction(package, (ROOT / 'computer-mcp-plugin.toml').read_bytes())
+    receipt = {'evidence_class': 'exact-package-extraction', 'version': manifest['version'],
                'host_version': version, 'host_sha256': hashlib.sha256(host.read_bytes()).hexdigest(),
-               'archive_sha256': archive_hash, 'checks': checks, 'real_model_verified': False,
+               'archive_sha256': archive_hash, 'provider_authority_verified': False,
+               'real_model_verified': False,
                'production_host_used': False}
     (args.output / 'receipt.json').write_text(json.dumps(receipt, indent=2) + '\n')
     print(json.dumps({'status': 'passed', 'receipt': str(args.output / 'receipt.json')}))

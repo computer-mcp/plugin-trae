@@ -12,6 +12,7 @@ import zipfile
 
 INCLUDE = (
     "computer-mcp-plugin.toml",
+    "trae-vendor-execution.json",
     "bin",
     "skills",
     "README.md",
@@ -59,6 +60,12 @@ def package_bytes(root: Path):
     manifest = tomllib.loads(contents["computer-mcp-plugin.toml"].decode())
     if manifest["id"] != "trae":
         raise ValueError("Unexpected plugin identity")
+
+    for contribution in manifest["mcp"]:
+        declaration = contribution["vendor_execution"]
+        for path, expected in declaration["files"].items():
+            if path not in contents or hashlib.sha256(contents[path]).hexdigest() != expected:
+                raise ValueError(f"Managed vendor file does not match inventory: {path}")
 
     output = io.BytesIO()
     with zipfile.ZipFile(

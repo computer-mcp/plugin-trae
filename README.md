@@ -92,10 +92,33 @@ python3 scripts/validate_host.py --host /absolute/path/to/computer-mcp --archive
 ```
 
 Each acceptance attempt needs new output directories. Native validation uses isolated
-unauthenticated state; host validation runs controlled fixtures through the actual archive and the
-standalone host. Neither replaces a running App or sends a real model prompt. Native handshake,
-fixture, exact-package and authenticated model results are separate evidence; package validation
-does not establish account access.
+unauthenticated state; archive validation checks exact extraction. Neither establishes reviewed package/provider authority.
+
+For source/development authority acceptance, use explicit clean source commits:
+
+```sh
+python3 scripts/validate_host_source.py \
+  --host-source /absolute/path/to/host --host-sha FULL_40_CHARACTER_HOST_SHA \
+  --plugin-source /absolute/path/to/plugin --plugin-sha FULL_40_CHARACTER_PLUGIN_SHA \
+  --output "$(mktemp -d)/source-run"
+```
+
+Choose a fresh absolute output directory outside both source checkouts and their
+ancestors. The driver stages isolated snapshots, builds the exact plugin archive and
+selects it in an isolated Host using a deterministic ACP fixture.
+It requires macOS and the host Swift test toolchain, records the exact pair and
+fresh case evidence, and removes its source/build exports. It never contacts an
+installed App, a production control socket or the native vendor. Source runtime,
+native handshake, exact-package and authenticated model results are separate
+acceptance evidence. The final reviewed host pin and remote CI acquisition remain
+pending coordinated integration.
+
+The manifest requests provider Project write; callers need Plugin use plus
+Project read for inspection or Project write for execution and retained-state
+mutation. Skill consumption also requires Skills. The current offline sandbox
+draft declares no config reads or network access. Native login/config/network
+needs and the owner's final execution-mode choice remain unresolved; this draft
+does not claim authenticated model suitability.
 
 ## Contributing
 

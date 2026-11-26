@@ -12,11 +12,11 @@ ROOT = Path(__file__).resolve().parent.parent
 VENDOR = tomllib.loads((ROOT / 'computer-mcp-plugin.toml').read_text())['id']
 
 class Client:
-    def __init__(self, directory, environment=None, command=None):
+    def __init__(self, directory, environment=None, command=None, *, pass_fds=()):
         env = dict(os.environ) if command is None else {}
         env.update(environment or {})
         env['TRAE_CLI_EXECUTABLE'] = str(ROOT/'tests/Fixtures/acp.py')
-        self.process = subprocess.Popen(command or [sys.executable,str(ROOT/f'bin/{VENDOR}-mcp-adapter')],cwd=directory,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        self.process = subprocess.Popen(command or [sys.executable,str(ROOT/f'bin/{VENDOR}-mcp-adapter')],cwd=directory,env=env,pass_fds=pass_fds,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
         self.buffer = bytearray()
         self.serial = 1
         self.saved = {}

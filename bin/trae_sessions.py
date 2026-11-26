@@ -9,6 +9,7 @@ import uuid
 
 from plugin_runtime import EventBuffer, Failure, Tool, integer_schema, schema, text_schema
 from trae_acp import ACPPeer, NativeError
+from trae_vendor_execution import ManagedTraeProcess
 
 
 def failure_record(error):
@@ -19,10 +20,11 @@ def failure_record(error):
 
 
 class Turn:
-    def __init__(self, session, arguments, origin):
-        self.id = str(uuid.uuid4())
+    def __init__(self, session, arguments, job):
+        self.id = job.work_invocation.lower() if session.managed else str(uuid.uuid4())
         self.session = session
-        self.origin = origin
+        self.job = job
+        self.origin = job.work_invocation
         self.prompt = arguments['prompt']
         self.timeout = arguments.get('timeout_seconds', 600)
         self.events = EventBuffer()
@@ -40,10 +42,13 @@ class Turn:
 
 
 class Session:
-    def __init__(self, executable, version, arguments, origin):
-        self.id = str(uuid.uuid4())
+    def __init__(self, executable, version, arguments, job, channel=None):
+        self.id = uuid.uuid4().hex if channel else str(uuid.uuid4())
         self.executable, self.version, self.arguments = executable, version, arguments
-        self.origin = origin
+        self.origin = job.work_invocation
+        self.start_job = job
+        self.close_job = None
+        self.managed = ManagedTraeProcess(channel, self.id, job) if channel else None
         self.cwd = os.getcwd()
         self.lock = threading.RLock()
         self.close_requested = threading.Event()
@@ -67,15 +72,22 @@ class Session:
             self.processes.append(process)
 
     def work(self):
+        retirement_job = self.start_job
         try:
+            if self.managed:
+                self.managed.launch(self.start_job, self.close_requested)
             self.peer = ACPPeer(self.executable, self.cwd, self.arguments.get('sandbox', 'read-only'),
-                                retain_process=self.retain_process)
-            negotiation = self.peer.initialize(self.version, self.events, self.close_requested)
+                                retain_process=self.retain_process, managed=self.managed)
+            negotiation = self.peer.initialize(
+                self.version, self.events, self.close_requested, job=self.start_job)
             with self.lock:
                 self.negotiation = negotiation
             result = self.peer.open_session(self.arguments.get('operation', 'new'),
                                            self.arguments.get('native_session_id'), self.events,
-                                           self.close_requested)
+                                           self.close_requested, job=self.start_job)
+            if self.managed:
+                self.managed.ready(self.start_job)
+                self.managed.finish(self.start_job)
             with self.lock:
                 self.native_id = result['session_id']
                 self.state = 'ready'
@@ -83,12 +95,28 @@ class Session:
                 try:
                     turn = self.queue.get(timeout=.05)
                 except queue.Empty:
-                    self.peer.poll_idle(self.events)
+                    if not self.managed:
+                        self.peer.poll_idle(self.events)
+                    elif self.managed.channel.closed.is_set():
+                        raise Failure('host_execution_closed', 'Host vendor channel closed')
                     continue
+                retirement_job = turn.job
                 with self.lock:
                     turn.state = 'running'
                 try:
-                    value = self.peer.prompt(turn.prompt, turn.events, turn.cancelled, turn.timeout)
+                    try:
+                        if self.managed:
+                            value = self.peer.prompt(
+                                turn.prompt, turn.events, turn.cancelled, turn.timeout, job=turn.job)
+                        else:
+                            value = self.peer.prompt(turn.prompt, turn.events, turn.cancelled, turn.timeout)
+                    finally:
+                        if self.managed and not self.peer.poisoned:
+                            try:
+                                self.managed.finish(turn.job)
+                            except BaseException:
+                                self.peer.poisoned = True
+                                raise
                     with self.lock:
                         turn.value = value
                         turn.state = 'cancelled' if value['stopReason'] == 'cancelled' else 'completed'
@@ -103,9 +131,12 @@ class Session:
                         turn.prompt = None
                         turn.done = True
                         self.active = None
-            if not self.peer.poisoned and self.peer.supports('close'):
+            close_job = self.close_job
+            if (not self.peer.poisoned and self.peer.supports('close')
+                    and (not self.managed or close_job is not None)):
                 try:
-                    self.peer.request('session/close', {'sessionId': self.native_id}, self.events, timeout=3)
+                    self.peer.request('session/close', {'sessionId': self.native_id}, self.events,
+                                      timeout=3, job=close_job)
                 except Failure:
                     # Owned process retirement remains authoritative if native close is unavailable.
                     pass
@@ -126,7 +157,11 @@ class Session:
                     self.active.done = True
                     self.active = None
             try:
-                if self.peer:
+                if self.managed and self.peer is None:
+                    self.managed.close(self.close_job or retirement_job)
+                elif self.managed:
+                    self.peer.close(self.close_job or retirement_job)
+                elif self.peer:
                     self.peer.close()
             except Exception as error:
                 with self.lock:
@@ -151,8 +186,10 @@ class Session:
                     'cleanup_confirmed': self.cleanup_confirmed, 'cleanup_error': self.cleanup_error,
                     'error': self.error, 'is_error': self.error is not None or self.cleanup_error is not None}
 
-    def close(self):
+    def close(self, job=None):
         with self.lock:
+            if self.close_job is None:
+                self.close_job = job
             self.close_requested.set()
             if self.active:
                 self.active.cancelled.set()
@@ -169,8 +206,9 @@ class Session:
 
 
 class Trae:
-    def __init__(self, executable, version):
+    def __init__(self, executable, version, channel=None):
         self.executable, self.version = executable, version
+        self.channel = channel
         self.lock = threading.RLock()
         self.sessions = OrderedDict()
         self.stopping = False
@@ -190,11 +228,29 @@ class Trae:
                 if oldest is None:
                     raise Failure('capacity', 'No confirmed retired session can be evicted')
                 del self.sessions[oldest]
-            session = Session(self.executable, self.version, args, job.work_invocation)
+            if self.channel and args.get('sandbox', 'read-only') != 'read-only':
+                raise Failure('invalid_arguments', 'The reviewed Host launch specifies the native read-only sandbox')
+            session = Session(self.executable, self.version, args, job, self.channel)
+            if session.managed:
+                try:
+                    session.managed.detach(job)
+                    # Close must be routable from the moment the handle becomes visible.
+                    session.managed.bind(job)
+                except BaseException:
+                    session.managed.close(job)
+                    raise
             self.sessions[session.id] = session
             try:
                 session.worker.start()
             except BaseException:
+                if session.managed:
+                    try:
+                        session.managed.close(job)
+                    except Failure as error:
+                        session.cleanup_error = failure_record(error)
+                        session.state = 'failed'
+                        session.done.set()
+                        raise
                 del self.sessions[session.id]
                 raise
             return session.info()
@@ -228,7 +284,9 @@ class Trae:
                     if oldest is None:
                         raise Failure('capacity', 'Retained turn capacity reached')
                     del session.turns[oldest]
-                turn = Turn(session, args, job.work_invocation)
+                if session.managed:
+                    session.managed.detach(job)
+                turn = Turn(session, args, job)
                 session.turns[turn.id] = turn
                 session.active = turn
                 session.queue.put_nowait(turn)
@@ -252,10 +310,14 @@ class Trae:
     def turn_events(self, args, _job):
         return self.turn(args['turn_id']).events.page(args.get('after', 0), args.get('limit', 64))
 
-    def turn_cancel(self, args, _job):
+    def turn_cancel(self, args, job):
         turn = self.turn(args['turn_id'])
         with turn.session.lock:
-            if not turn.done:
+            if not turn.done and turn.session.active is turn:
+                if turn.session.managed:
+                    stopped = turn.session.managed.stop(job)
+                    if stopped.get('turn') != turn.id:
+                        return turn.info()
                 turn.cancelled.set()
             return turn.info()
 
@@ -273,12 +335,21 @@ class Trae:
                 del turn.session.turns[turn.id]
                 return {'turn_id': turn.id, 'released': True}
 
-    def session_close(self, args, _job):
+    def session_close(self, args, job):
         session = self.session(args['session_handle'])
-        session.close()
-        session.worker.join(timeout=12)
+        was_done = session.done.is_set()
+        session.close(job)
+        if session.worker.ident is not None:
+            session.worker.join(timeout=12)
         if session.worker.is_alive():
             raise Failure('cleanup_unconfirmed', 'Session is still retiring; retain the handle and inspect status')
+        if was_done and session.managed:
+            with session.lock:
+                if session.cleanup_error is not None:
+                    session.managed.close(job)
+                    session.cleanup_error = None
+                    session.cleanup_confirmed = True
+                    session.state = 'failed' if session.error else 'closed'
         return session.info()
 
     def session_release(self, args, _job):
@@ -301,6 +372,11 @@ class Trae:
             job.check()
             if session.peer is None or session.active is None or session.close_requested.is_set():
                 raise Failure('permission_unavailable', 'No active prompt owns this permission request')
+            if session.managed:
+                if session.active.cancelled.is_set():
+                    raise Failure('permission_unavailable', 'The owning prompt is stopping')
+                return session.peer.decide(args['permission_id'], args.get('option_id'),
+                                           job=job, events=session.active.events)
             return session.peer.decide(args['permission_id'], args.get('option_id'))
 
     def work_resources(self):
@@ -315,7 +391,8 @@ class Trae:
                 session.close()
         deadline = time.monotonic() + 12
         for session in sessions:
-            session.worker.join(timeout=max(0, deadline - time.monotonic()))
+            if session.worker.ident is not None:
+                session.worker.join(timeout=max(0, deadline - time.monotonic()))
 
     def tools(self):
         session = {'session_handle': text_schema(1024)}

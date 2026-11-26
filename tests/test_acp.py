@@ -168,6 +168,127 @@ class ACPTests(unittest.TestCase):
         outcome = json.loads((Path(self.directory.name) / 'unsupported-outcome.json').read_text())
         self.assertEqual(outcome['error']['code'], -32601)
 
+    def test_fixture_observes_inherited_container_paths_and_persistent_state(self):
+        root = Path(self.directory.name)
+        variables = {}
+        for name in ('HOME', 'XDG_CACHE_HOME', 'XDG_STATE_HOME', 'TMPDIR'):
+            directory = root / name
+            directory.mkdir()
+            variables[name] = str(directory)
+        for count in (1, 2):
+            with patch.dict(os.environ, variables):
+                peer = self.opened('container')
+            nonce = f'container-{count}'
+            peer.prompt(json.dumps({'nonce': nonce, 'outside': {}}), self.events, threading.Event())
+            peer.close()
+            record = json.loads((root / 'host6-observation.json').read_text())
+            self.assertEqual(record['nonce'], nonce)
+            self.assertEqual(record['boundaries'], [])
+            self.assertEqual(record['paths'], variables)
+            self.assertTrue(Path(record['cwd']).samefile(root))
+            for directory in variables.values():
+                self.assertEqual((Path(directory) / 'trae-container-marker').read_text(), 'x' * count)
+
+    def test_injected_cleanup_uncertainty_retains_session_turn_and_capacity(self):
+        from plugin_runtime import Job
+        from trae_sessions import Trae
+        adapter = Trae(str(ROOT / 'tests/Fixtures/acp.py'), '0.1.0')
+        self.addCleanup(adapter.shutdown)
+        close = ACPPeer.close
+        def uncertain(peer):
+            close(peer)
+            raise Failure('cleanup_unconfirmed', 'Injected missing cleanup receipt')
+        with patch.dict(os.environ, {'TRAE_FIXTURE': 'normal'}), \
+                patch('trae_sessions.os.getcwd', return_value=self.directory.name), \
+                patch.object(ACPPeer, 'close', uncertain):
+            for _ in range(4):
+                handle = adapter.open({}, Job('session-origin'))['session_handle']
+                session = adapter.session(handle)
+                deadline = time.monotonic() + 5
+                while session.info()['state'] != 'ready':
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(.01)
+                # A retained turn shares the same uncertain session ownership.
+                turn = adapter.prompt({'session_handle': handle, 'prompt': 'fixture'}, Job('turn-origin'))['turn_id']
+                while not adapter.turn(turn).done:
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(.01)
+                adapter.session_close({'session_handle': handle}, Job())
+                self.assertFalse(session.info()['cleanup_confirmed'])
+                self.assertEqual(session.info()['cleanup_error']['code'], 'cleanup_unconfirmed')
+                self.assertFalse(session.settled())
+                self.assertEqual({r['state'] for r in session.work_resources()}, {'uncertain'})
+                with self.assertRaises(Failure):
+                    adapter.session_release({'session_handle': handle}, Job())
+                with self.assertRaises(Failure):
+                    adapter.turn_release({'turn_id': turn}, Job())
+            with self.assertRaises(Failure) as caught:
+                adapter.open({}, Job())
+            self.assertEqual(caught.exception.code, 'capacity')
+            self.assertEqual(len(adapter.work_resources()), 8)
+
+    def test_queued_prompt_cancel_keeps_native_session_and_sibling_usable(self):
+        from plugin_runtime import Job
+        from trae_sessions import Trae
+
+        adapter = Trae(str(ROOT / 'tests/Fixtures/acp.py'), '0.1.0')
+        self.addCleanup(adapter.shutdown)
+        job = Job()
+
+        def wait_for(read, predicate):
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline:
+                value = read()
+                if predicate(value):
+                    return value
+                time.sleep(.01)
+            self.fail(f'Session or turn did not reach its expected state: {value}')
+
+        def start(handle, prompt):
+            return adapter.prompt({'session_handle': handle, 'prompt': prompt}, job)['turn_id']
+
+        def result(turn):
+            return wait_for(lambda: adapter.turn_result({'turn_id': turn}, job),
+                            lambda value: value['completed'])
+
+        with patch.dict(os.environ, {'TRAE_FIXTURE': 'normal'}), \
+                patch('trae_sessions.os.getcwd', return_value=self.directory.name):
+            first, sibling = [adapter.open({}, job)['session_handle'] for _ in range(2)]
+            for handle in (first, sibling):
+                wait_for(lambda: adapter.session_status({'session_handle': handle}, job),
+                         lambda value: value['state'] == 'ready')
+
+        peer = adapter.session(first).peer
+        sibling_peer = adapter.session(sibling).peer
+        arrived, proceed = threading.Event(), threading.Event()
+        prompt = peer.prompt
+
+        def before_dispatch(*args):
+            arrived.set()
+            if not proceed.wait(8):
+                raise AssertionError('Prompt dispatch barrier timed out')
+            return prompt(*args)
+
+        with patch.object(peer, 'prompt', side_effect=before_dispatch), \
+                patch.object(peer.process, 'send', wraps=peer.process.send) as writes:
+            try:
+                turn = start(first, 'cancel before dispatch')
+                self.assertTrue(arrived.wait(8))
+                adapter.turn_cancel({'turn_id': turn}, job)
+            finally:
+                proceed.set()
+            cancelled = result(turn)
+            self.assertEqual(cancelled['state'], 'cancelled')
+            self.assertEqual(cancelled['error']['code'], 'cancelled')
+            self.assertIsNone(cancelled['native'])
+            writes.assert_not_called()
+
+        self.assertFalse(peer.poisoned)
+        self.assertEqual(result(start(first, 'next prompt'))['native'], {'stopReason': 'end_turn'})
+        self.assertEqual(result(start(sibling, 'sibling prompt'))['native'], {'stopReason': 'end_turn'})
+        self.assertIs(adapter.session(first).peer, peer)
+        self.assertIs(adapter.session(sibling).peer, sibling_peer)
+
     def test_transaction_admission_and_prompt_timeout(self):
         peer = self.opened('cancel')
         _, worker, result = self.prompt_async(peer)

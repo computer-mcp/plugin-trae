@@ -1,0 +1,22 @@
+{
+  "capability": "io.github.computer-mcp/vendor-execution-v1",
+  "dependency": "trae-cli",
+  "tools": {
+    "trae.session.open": "detached_acquire",
+    "trae.session.prompt": "detached_prompt",
+    "trae.session.close": "close",
+    "trae.permissions.respond": "answer",
+    "trae.turn.cancel": "stop",
+    "trae.session.list": "observe",
+    "trae.session.status": "observe",
+    "trae.session.events": "observe",
+    "trae.session.release": "observe",
+    "trae.turn.result": "observe",
+    "trae.turn.events": "observe",
+    "trae.turn.release": "observe",
+    "trae.permissions.list": "observe"
+  },
+  "probe": ["--version"],
+  "workload": ["--sandbox", "read-only", "--ask-for-approval", "on-request", "-c", "analytics.enabled=false", "acp", "serve"],
+  "version_stdout": "traecli 0.207.1 (public edition)\n"
+}

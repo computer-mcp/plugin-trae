@@ -6,6 +6,7 @@ import time
 import uuid
 
 from plugin_runtime import Failure, Job, Process, decoded, encoded, verify_version
+from trae_vendor_execution import HostVendorRefusal
 
 NATIVE_VERSION = 'traecli 0.207.1 (public edition)\n'
 ACP_AGENT = {'name': 'traecli-acp', 'version': '0.207.1-tob'}
@@ -34,7 +35,7 @@ class NativeError(Failure):
 class ACPPeer:
     """One transaction owner; permission decisions never read or write the pipe."""
 
-    def __init__(self, executable, cwd, sandbox='read-only', retain_process=None):
+    def __init__(self, executable, cwd, sandbox='read-only', retain_process=None, managed=None):
         if sandbox not in ('read-only', 'workspace-write'):
             raise Failure('invalid_arguments', 'Unsupported native sandbox')
         self.cwd = cwd
@@ -52,6 +53,10 @@ class ACPPeer:
         self.cancel_sent = False
         self.poisoned = False
         self.retain_process = retain_process
+        self.managed = managed
+        if managed is not None:
+            self.process = managed
+            return
         verify_version(executable, NATIVE_VERSION, Job(), cwd, retain_process)
         self.process = Process([
             executable, '--sandbox', sandbox, '--ask-for-approval', 'on-request',
@@ -60,12 +65,12 @@ class ACPPeer:
         if retain_process:
             retain_process(self.process)
 
-    def initialize(self, client_version, events, cancelled=None):
+    def initialize(self, client_version, events, cancelled=None, job=None):
         value = self.request('initialize', {
             'protocolVersion': 1,
             'clientCapabilities': {},
             'clientInfo': {'name': 'computer-mcp-plugin-trae', 'version': client_version},
-        }, events, timeout=15, cancelled=cancelled)
+        }, events, timeout=15, cancelled=cancelled, job=job)
         info, capabilities = value.get('agentInfo'), value.get('agentCapabilities')
         if (len(encoded(value)) > 8192
                 or type(value.get('protocolVersion')) is not int or value['protocolVersion'] != 1
@@ -86,7 +91,7 @@ class ACPPeer:
         sessions = self.capabilities.get('sessionCapabilities', {})
         return isinstance(sessions, dict) and isinstance(sessions.get(operation), dict)
 
-    def open_session(self, operation, native_id, events, cancelled=None):
+    def open_session(self, operation, native_id, events, cancelled=None, job=None):
         if operation not in ('new', 'load', 'resume', 'fork'):
             raise Failure('invalid_arguments', 'Unknown session operation')
         if not self.supports(operation):
@@ -99,7 +104,7 @@ class ACPPeer:
             params['sessionId'] = native_id
         if operation in ('load', 'resume'):
             self.session_id = native_id
-        value = self.request('session/' + operation, params, events, timeout=30, cancelled=cancelled)
+        value = self.request('session/' + operation, params, events, timeout=30, cancelled=cancelled, job=job)
         result_id = value.get('sessionId', native_id if operation in ('load', 'resume') else None)
         if (not identifier(result_id) or operation in ('load', 'resume') and result_id != native_id
                 or any(item != result_id for item in self.observed_sessions)):
@@ -108,12 +113,12 @@ class ACPPeer:
         self.session_id = result_id
         return {'session_id': result_id, 'native': value}
 
-    def prompt(self, text, events, cancelled, timeout=600):
+    def prompt(self, text, events, cancelled, timeout=600, job=None):
         if not identifier(self.session_id):
             raise Failure('session_unavailable', 'A native session has not been established')
         value = self.request('session/prompt', {
             'sessionId': self.session_id, 'prompt': [{'type': 'text', 'text': text}],
-        }, events, timeout=timeout, cancelled=cancelled, allow_permissions=True)
+        }, events, timeout=timeout, cancelled=cancelled, allow_permissions=True, job=job)
         if len(encoded(value)) > 65536 or value.get('stopReason') not in STOP_REASONS:
             self.poisoned = True
             raise Failure('invalid_vendor_response', 'ACP prompt has no recognized stop reason')
@@ -124,7 +129,7 @@ class ACPPeer:
             return [{k: v for k, v in item.items() if k not in ('rpc_id', 'rpc_key', 'decision', 'deadline')}
                     for item in self.pending.values()]
 
-    def decide(self, permission_id, option_id=None):
+    def decide(self, permission_id, option_id=None, *, job=None, events=None):
         with self.lock:
             item = self.pending.get(permission_id)
             if item is None or item['decision'] is not None or time.monotonic() >= item['deadline']:
@@ -133,28 +138,47 @@ class ACPPeer:
                 raise Failure('invalid_permission', 'Select an offered transient option or cancel')
             item['decision'] = ({'outcome': 'selected', 'optionId': option_id}
                                 if option_id is not None else {'outcome': 'cancelled'})
+            if self.managed:
+                del self.pending[permission_id]
+                try:
+                    self._write_permission(item, events, job, 'answer')
+                except HostVendorRefusal as error:
+                    item['decision'] = None
+                    self.pending[permission_id] = item
+                    raise Failure('response_refused', 'Host refused the permission response before delivery') from error
+                except BaseException:
+                    self.poisoned = True
+                    raise
+                return {'permission_id': permission_id, 'state': 'delivered'}
         return {'permission_id': permission_id, 'state': 'queued'}
 
-    def _flush_permissions(self, events, cancel=False):
+    def _send(self, message, deadline, job, kind, token=None):
+        if self.managed:
+            self.process.send(message, deadline, job, kind, token)
+        else:
+            self.process.send(message, deadline)
+
+    def _write_permission(self, item, events, job, kind):
+        receipt = {'kind': 'permission_response', 'permission_id': item['permission_id'],
+                   'outcome': item['decision'], 'response_written': False}
+        try:
+            self._send({'jsonrpc': '2.0', 'id': item['rpc_id'],
+                        'result': {'outcome': item['decision']}}, time.monotonic() + 2,
+                       job, kind, item['permission_id'])
+            receipt['response_written'] = True
+        finally:
+            events.append(receipt)
+
+    def _flush_permissions(self, events, cancel=False, job=None):
         with self.lock:
-            ready = []
             for key, item in list(self.pending.items()):
                 if cancel or time.monotonic() >= item['deadline']:
                     item['decision'] = {'outcome': 'cancelled'}
                 if item['decision'] is not None:
-                    ready.append(item)
                     del self.pending[key]
-        for item in ready:
-            receipt = {'kind': 'permission_response', 'permission_id': item['permission_id'],
-                       'outcome': item['decision'], 'response_written': False}
-            try:
-                self.process.send({'jsonrpc': '2.0', 'id': item['rpc_id'],
-                                   'result': {'outcome': item['decision']}}, time.monotonic() + 2)
-                receipt['response_written'] = True
-            finally:
-                events.append(receipt)
+                    self._write_permission(item, events, job, 'housekeeping')
 
-    def _permission(self, message, events, allow):
+    def _permission(self, message, events, allow, job=None):
         key = rpc_id(message['id'])
         params = message.get('params')
         if (not isinstance(params, dict) or params.get('sessionId') != self.session_id
@@ -176,7 +200,9 @@ class ACPPeer:
             if (len(self.pending) >= 16 or any(p['rpc_key'] == key for p in self.pending.values())
                     or sum(len(encoded(p)) for p in self.pending.values()) + len(encoded(params)) > 131072):
                 raise Failure('invalid_vendor_response', 'ACP permission capacity or correlation conflict')
-            permission_id = str(uuid.uuid4())
+            permission_id = uuid.uuid4().hex if self.managed else str(uuid.uuid4())
+            if self.managed:
+                self.managed.pending(job, permission_id)
             self.pending[permission_id] = {
                 'permission_id': permission_id, 'session_id': self.session_id,
                 'tool_call': params['toolCall'], 'options': options,
@@ -202,36 +228,50 @@ class ACPPeer:
             raise Failure('invalid_vendor_response', 'ACP process emitted multiple session identities')
         events.append({'kind': 'update', **params})
 
-    def request(self, method, params, events, timeout, cancelled=None, allow_permissions=False):
+    def request(self, method, params, events, timeout, cancelled=None, allow_permissions=False, job=None):
         if not self.transaction.acquire(blocking=False):
             raise Failure('session_busy', 'ACP session already has an active transaction')
+        cancelled_before_prompt_dispatch = False
         try:
             if self.closed or self.poisoned:
                 raise Failure('connection_closed', 'ACP session is unavailable; inspect its owned result')
             if cancelled is not None and cancelled.is_set():
+                cancelled_before_prompt_dispatch = method == 'session/prompt'
                 raise Failure('cancelled', 'Operation cancelled before native dispatch')
             self.serial += 1
             serial = self.serial
             deadline, cancel_deadline = time.monotonic() + timeout, None
             self.cancel_sent = False
-            self.process.send({'jsonrpc': '2.0', 'id': serial, 'method': method, 'params': params},
-                              min(deadline, time.monotonic() + 5))
+            kind = {'session/prompt': 'prompt', 'session/close': 'close'}.get(method, 'setup')
+            try:
+                self._send({'jsonrpc': '2.0', 'id': serial, 'method': method, 'params': params},
+                           min(deadline, time.monotonic() + 5), job, kind)
+            except Failure as error:
+                if self.managed and kind == 'prompt' and error.code == 'vendor_queued_cancelled':
+                    cancelled_before_prompt_dispatch = True
+                    raise Failure('cancelled', 'Host stopped the prompt before native dispatch') from error
+                raise
             while True:
-                stopping = cancelled is not None and cancelled.is_set()
+                if self.poisoned:
+                    raise Failure('connection_closed', 'ACP stream delivery could not be confirmed')
+                stopping = (cancelled is not None and cancelled.is_set()
+                            or self.managed and job is not None and job.cancelled.is_set())
                 if stopping and not self.cancel_sent:
                     if method != 'session/prompt':
                         raise Failure('cancelled', 'Native setup cancelled; session must be retired')
                     self.cancel_sent = True
                     cancel_deadline = time.monotonic() + 5
-                    self._flush_permissions(events, cancel=True)
-                    self.process.send({'jsonrpc': '2.0', 'method': 'session/cancel',
-                                       'params': {'sessionId': self.session_id}}, time.monotonic() + 2)
-                self._flush_permissions(events, cancel=self.cancel_sent)
+                    self._flush_permissions(events, cancel=True, job=job)
+                    self._send({'jsonrpc': '2.0', 'method': 'session/cancel',
+                                       'params': {'sessionId': self.session_id}}, time.monotonic() + 2, job, 'cancel')
+                self._flush_permissions(events, cancel=self.cancel_sent, job=job)
                 limit = min(deadline, cancel_deadline) if cancel_deadline else deadline
                 if time.monotonic() >= limit:
-                    raise Failure('timeout', 'Native ACP operation did not settle before its deadline')
+                    code = 'cancellation_unsettled' if self.managed and self.cancel_sent else 'timeout'
+                    raise Failure(code, 'Native ACP operation did not settle before its deadline')
                 try:
-                    raw = self.process.read(min(limit, time.monotonic() + .1))
+                    until = min(limit, time.monotonic() + .1)
+                    raw = self.process.read(until, job) if self.managed else self.process.read(until)
                 except Failure as error:
                     if error.code == 'timeout':
                         continue
@@ -250,12 +290,12 @@ class ACPPeer:
                     if 'id' not in message:
                         self._notification(message, events)
                     elif message['method'] == 'session/request_permission':
-                        self._permission(message, events, allow_permissions and not self.cancel_sent)
+                        self._permission(message, events, allow_permissions and not self.cancel_sent, job)
                     else:
                         rpc_id(message['id'])
-                        self.process.send({'jsonrpc': '2.0', 'id': message['id'],
-                                           'error': {'code': -32601, 'message': 'Client method not supported'}},
-                                          time.monotonic() + 2)
+                        self._send({'jsonrpc': '2.0', 'id': message['id'],
+                                    'error': {'code': -32601, 'message': 'Client method not supported'}},
+                                   time.monotonic() + 2, job, 'housekeeping')
                     continue
                 if rpc_id(message.get('id')) != ('integer', serial):
                     raise Failure('invalid_vendor_response', 'ACP response correlation is unknown')
@@ -264,7 +304,7 @@ class ACPPeer:
                 with self.lock:
                     outstanding = bool(self.pending)
                 if outstanding:
-                    self._flush_permissions(events, cancel=True)
+                    self._flush_permissions(events, cancel=True, job=job)
                     raise Failure('invalid_vendor_response', 'ACP completed before its permission requests settled')
                 if 'error' in message:
                     error = message['error']
@@ -278,15 +318,20 @@ class ACPPeer:
         except NativeError:
             raise
         except BaseException:
-            self.poisoned = True
+            if not cancelled_before_prompt_dispatch:
+                self.poisoned = True
             raise
         finally:
             self.transaction.release()
 
-    def close(self):
+    def close(self, job=None):
         with self.lock:
             self.closed = True
         if self.process is None:
+            return
+        if self.managed:
+            self.managed.close(job)
+            self.cleanup_confirmed = True
             return
         try:
             if not self.poisoned:
