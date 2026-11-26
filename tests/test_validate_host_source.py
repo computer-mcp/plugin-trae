@@ -128,6 +128,28 @@ class DriverTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "outside both source checkouts"):
             DRIVER.validate_locations(self.host, self.plugin, output)
 
+    def test_output_containment_uses_volume_case_rules(self):
+        for source in (self.host, self.plugin):
+            alias = source.with_name(source.name.upper())
+            output = DRIVER.output_directory(str(alias / "missing" / "evidence"))
+            with self.subTest(source=source):
+                if alias.exists():
+                    self.assertTrue(alias.samefile(source))
+                    with self.assertRaisesRegex(ValueError, "outside both source checkouts"):
+                        DRIVER.validate_locations(self.host, self.plugin, output)
+                else:
+                    DRIVER.validate_locations(self.host, self.plugin, output)
+                self.assertFalse(output.parent.exists())
+
+    def test_output_cannot_alias_checkout_ancestor(self):
+        alias = self.root.with_name(self.root.name.upper())
+        if not alias.exists():
+            self.skipTest("Temporary directory is on a case-sensitive volume")
+        self.assertTrue(alias.samefile(self.root))
+        output = DRIVER.output_directory(str(alias))
+        with self.assertRaisesRegex(ValueError, "outside both source checkouts"):
+            DRIVER.validate_locations(self.host, self.plugin, output)
+
     def test_success_exports_without_editing_inputs_and_removes_owned_trees(self):
         original = {name: (self.plugin / name).read_bytes() for name in DRIVER.INPUTS}
         self.run_mocked()

@@ -137,8 +137,8 @@ The builder refuses to overwrite a different archive, and the validation
 scripts require a new output directory. Use ignored `dist/` or `.build/` paths
 for native and archive outputs. Choose a fresh absolute source-consumer output
 directory outside both source checkouts and their ancestors. Remove outputs after
-acceptance unless retained evidence is needed. CI sets no per-artifact retention
-override.
+acceptance unless retained evidence is needed. The [CI workflow](../../.github/workflows/ci.yml)
+sets the retention period for registered-consumer evidence.
 
 ### Retry
 

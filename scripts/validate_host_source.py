@@ -91,10 +91,26 @@ def contains(parent, child):
     return child == parent or parent in child.parents
 
 
+def contains_on_disk(parent, child):
+    # A fresh path may have missing components, but its existing ancestors have identities.
+    try:
+        parent_stat = parent.stat()
+    except FileNotFoundError:
+        return False
+    for path in (child, *child.parents):
+        try:
+            if os.path.samestat(parent_stat, path.stat()):
+                return True
+        except FileNotFoundError:
+            continue
+    return False
+
+
 def validate_locations(host, plugin, output):
-    if contains(host, plugin) or contains(plugin, host):
+    if contains_on_disk(host, plugin) or contains_on_disk(plugin, host):
         raise ValueError("Host and plugin must be separate, non-nested source checkouts")
-    if any(contains(root, output) or contains(output, root) for root in (host, plugin)):
+    if any(contains_on_disk(root, output) or contains_on_disk(output, root)
+           for root in (host, plugin)):
         raise ValueError("Output must be outside both source checkouts and their ancestors")
     if output.exists() or output.is_symlink():
         raise ValueError("Output must be a new directory")
