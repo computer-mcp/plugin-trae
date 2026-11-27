@@ -42,23 +42,26 @@ The supported native baseline is TRAE CLI `0.207.1-tob`. Its version command rep
 | `acp` MCP server | `trae.session.*` tools to open, list, inspect, prompt, close and release sessions; `trae.turn.*` tools for results, paged events, cancellation and release; `trae.permissions.list` and `respond` for native permission requests |
 | `trae` skill | How to use TRAE sessions with explicit permission responses and bounded events |
 
-Install the plugin in the host, provide `traecli` and Python 3.13 or newer, then open a session in
-a project.
-
 ## Install
 
-1. Install TRAE CLI, obtain its entitlement and log in yourself. The vendor executable and
-   credentials are never included in the plugin package.
+1. Install the supported TRAE CLI and obtain CLI entitlement from TRAE or your organization.
 2. Build the archive with `python3 scripts/build_package.py dist`, which writes `dist/trae.zip`.
 3. Install it through Computer MCP and provide the declared dependencies: `traecli` and
    `python3` (3.13 or newer).
 
-The tested enterprise distribution requires an authenticated account before a session can be
-created.
+The shipped package runs in the Computer MCP sandbox with Full access off. It
+requests the four outbound hosts Volcengine publishes for the public enterprise
+TRAE CLI deployment. Review the request in Computer MCP to select access.
+[Volcengine domain access reference](https://docs.volcengine.com/docs/trae-cn/domain-access-control?lang=zh)
+
+See [TRAE account and network setup](docs/Reference/Interface.md#trae-account-and-network-setup)
+for provider state and deployment-specific endpoints.
 
 ## Usage
 
-Select the intended project, open a TRAE session and check its status, then start a prompt. Read
+Run `traecli login` yourself and check the account with `traecli login status`,
+using the same TRAE state as the session. Select the intended project, open a
+TRAE session and check its status, then start a prompt. Read
 bounded events and the retained turn result, and review native permission requests through the
 host's approval flow. Close the session and confirm cleanup before releasing retained handles.
 The host may prefix tool names; discover the actual tools.
@@ -113,12 +116,9 @@ native handshake, exact-package and authenticated model results are separate
 acceptance evidence. The final reviewed host pin and remote CI acquisition remain
 pending coordinated integration.
 
-The manifest requests provider Project write; callers need Plugin use plus
+The manifest requests provider Project write. Callers need Plugin use plus
 Project read for inspection or Project write for execution and retained-state
-mutation. Skill consumption also requires Skills. The current offline sandbox
-draft declares no config reads or network access. Native login/config/network
-needs and the owner's final execution-mode choice remain unresolved; this draft
-does not claim authenticated model suitability.
+mutation. Skill consumption also requires Skills.
 
 ## Contributing
 

@@ -8,8 +8,8 @@ description = "TRAE session automation through its documented ACP interface."
 [[dependencies]]
 id = "trae-cli"
 commands = ["traecli"]
-instructions = "Install the supported TRAE CLI and authenticate your account separately. The plugin does not install, update, log in, or provision credentials."
-documentation = "https://docs.trae.cn/cli_agent-client-protocol"
+instructions = "Install the supported TRAE CLI and obtain CLI entitlement. Run traecli login yourself in the TRAE state used by the session, and check it with traecli login status."
+documentation = "https://docs.trae.cn/cli_command-line-parameters"
 
 [[dependencies]]
 id = "python-runtime"
@@ -21,6 +21,10 @@ documentation = "https://www.python.org/downloads/"
 id = "project"
 access = "write"
 purpose = "Open TRAE sessions and run requested project tasks in owner-selected worktrees, while retaining and retiring owned sessions and turns."
+
+[sandbox]
+network = { level = "custom", hosts = ["console.enterprise.trae.cn", "lf-cdn.trae.com.cn", "lf-trae.toscdn.com", "p11-market.byteimg.com"], include_trusted = false }
+purpose = "Connect TRAE CLI to the public enterprise service and its content hosts."
 
 [[mcp]]
 id = "acp"

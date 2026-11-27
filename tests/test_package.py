@@ -52,7 +52,6 @@ class PackageTests(unittest.TestCase):
         manifest = tomllib.loads((ROOT / 'computer-mcp-plugin.toml').read_text())
         self.assertEqual([(p['id'], p['access']) for p in manifest['permissions']], [('project', 'write')])
         self.assertTrue(manifest['permissions'][0]['purpose'].strip())
-        self.assertNotIn('sandbox', manifest)
         self.assertNotIn('host_service_contract', manifest)
         self.assertNotIn('cli', manifest)
         self.assertEqual([skill['id'] for skill in manifest['skills']], ['trae'])
@@ -65,6 +64,23 @@ class PackageTests(unittest.TestCase):
             self.assertEqual(requirement, {'project': 'read'})
         for tool in tools:
             self.assertNotIn('requirements', tool.__dict__)
+
+    def test_shipped_network_request_matches_public_enterprise_cli(self):
+        _, manifest = package.package_bytes(ROOT)
+        sandbox = manifest['sandbox']
+        self.assertEqual(sandbox['network'], {
+            'level': 'custom',
+            'hosts': [
+                'console.enterprise.trae.cn',
+                'lf-cdn.trae.com.cn',
+                'lf-trae.toscdn.com',
+                'p11-market.byteimg.com',
+            ],
+            'include_trusted': False,
+        })
+        self.assertTrue(sandbox['purpose'].strip())
+        self.assertIs(sandbox.get('full_access', False), False)
+        self.assertFalse(sandbox.get('read_exceptions'))
 
     def test_managed_signature_binds_the_packaged_adapter_and_exact_native_effects(self):
         from trae_acp import NATIVE_VERSION

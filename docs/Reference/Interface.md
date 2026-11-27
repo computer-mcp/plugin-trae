@@ -23,7 +23,7 @@ the reviewed project requirements and its additive effect requirements.
 | Tool | Contract |
 | --- | --- |
 | `trae.session.open` | Start a new native session, or load, resume or fork an explicit native ID; return an adapter session handle |
-| `trae.session.list` / `status` | Inspect retained adapter ownership and native identity |
+| `trae.session.list` / `status` | Inspect retained adapter ownership, native identity, startup errors and cleanup |
 | `trae.session.events` | Read bounded setup and idle session updates |
 | `trae.session.prompt` | Start one text prompt and return a turn handle immediately |
 | `trae.session.close` | Cancel the active turn and join native process cleanup |
@@ -41,8 +41,10 @@ cancel/close/release are destructive. Annotations are not authorization.
 distinct vendor identity for a saved conversation. A managed handle is bound to
 its Host acquisition before open returns. Native setup can still be in progress,
 so inspect status before prompting. You can close the handle immediately and
-check its cleanup receipt. An authentication error is retained
-after cleanup. At most four sessions may be live or cleanup-uncertain; at most
+check its cleanup receipt. For the pinned CLI's `-32000` / `Authentication required`
+startup response, `trae.session.status` retains the native code and message
+after cleanup. Follow the sign-in steps below before opening another session.
+At most four sessions may be live or cleanup-uncertain; at most
 16 session handles and eight turns per session are retained. Capacity evicts
 only confirmed retired sessions or completed turns. Explicit release never
 deletes native persistence.
@@ -115,9 +117,43 @@ executes a native operation nor grants the provider Skills access. This package
 has no CLI contribution or host lifecycle service declaration. Host-selected
 worktree creation/removal and provider teardown belong to the host.
 
-The offline declaration draft omits sandbox settings: host sandbox mode, network
-none and no existing-config read exceptions. This does not establish suitability
-for authenticated model execution. Native login, configuration reads, network
-requirements and the owner's container-login or Full access choice remain
-pending measured evidence. A host grant never selects a native permission
-option; persistent native outcomes remain unavailable.
+The shipped package uses sandbox execution with Full access off. It requests
+these exact outbound hosts for the public enterprise TRAE CLI deployment.
+[Volcengine domain access reference](https://docs.volcengine.com/docs/trae-cn/domain-access-control?lang=zh)
+
+- `console.enterprise.trae.cn`
+- `lf-cdn.trae.com.cn`
+- `lf-trae.toscdn.com`
+- `p11-market.byteimg.com`
+
+Computer MCP uses the reviewed list as the maximum for the owner's outbound
+selection, subject to applicable policy limits. The declaration uses
+`include_trusted = false`. Native one-time permission responses still require a
+separate explicit operation.
+
+## TRAE account and network setup
+
+TRAE owns account sign-in and CLI entitlement. Run `traecli login` yourself,
+run `traecli login status` to check sign-in, and confirm CLI entitlement with
+TRAE or your organization. Run both commands against the state used by the
+session. The adapter starts `traecli acp serve` through the reviewed Host launch
+signature. Session status inspects the retained setup result and runs no account
+command. [TRAE CLI commands](https://docs.trae.cn/cli_command-line-parameters)
+
+Computer MCP gives the registered provider a persistent private home shared
+across its projects and launches. TRAE's default configuration is
+`$HOME/.trae/traecli.toml` in that home. If your deployment sets `TRAE_HOME`,
+keep it in the provider's private state and use the same directory for sign-in,
+status and ACP. Signing in with your normal shell's default home prepares a
+separate TRAE state. [TRAE environment variables](https://docs.trae.cn/cli_environment-variables)
+
+For a deployment with custom endpoints, obtain the API base URL and any required
+login base URL from your TRAE deployment. Set `TRAECLI_HOST` for the vendor
+process when the deployment requires a custom API base. TRAE documents
+`trae_login_base_url` in `traecli.toml` for the TUI `/login` flow.
+[TRAE configuration reference](https://docs.trae.cn/cli_config-file)
+
+If the deployment requires hosts outside the shipped list, use a package that
+declares the exact deployment hosts in `[sandbox].network` as a custom list
+with `include_trusted = false` and an accompanying purpose. Submit the changed
+declaration for Computer MCP owner review before using the added access.

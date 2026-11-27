@@ -20,7 +20,19 @@ struct TraeSourceIntegrationTests {
     try #require(package.manifest.id == "trae")
     try #require(package.manifest.permissions?.map(\.id) == [.project])
     try #require(package.manifest.permissions?.first?.access == .write)
-    try #require(package.manifest.sandbox == nil)
+    let sandbox = try #require(package.manifest.sandbox)
+    let network = try #require(sandbox.network?.value)
+    let publicHosts: Set<String> = [
+      "console.enterprise.trae.cn", "lf-cdn.trae.com.cn", "lf-trae.toscdn.com",
+      "p11-market.byteimg.com",
+    ]
+    try #require(network.configuration == .custom(hosts: publicHosts, includesTrusted: false))
+    try #require(!sandbox.fullAccess && sandbox.readExceptions == nil)
+    let traeWorkHost = "work.enterprise.trae.cn"
+    for host in publicHosts {
+      try #require(network.allows(host, trustedHosts: []))
+    }
+    try #require(!network.allows(traeWorkHost, trustedHosts: [traeWorkHost]))
     try #require(package.manifest.cli.isEmpty && package.manifest.skills.count == 1)
     let requirements = try PluginContributionRequirements(
       sourceDigest: PluginStore.manifestDigest(package.manifest),
@@ -657,6 +669,10 @@ private final class TraeHarness: @unchecked Sendable {
           $0.identity == .package("trae")
         })
       try #require(approval.enabled && approval.fullAccessConsent == nil)
+      let network = try #require(package.manifest.sandbox?.network?.value)
+      let sandboxDefaults = try #require(approval.sandboxSettings?.defaults)
+      try #require(sandboxDefaults.networkCeiling?.configuration == network.configuration)
+      try #require(sandboxDefaults.network.configuration == .none)
       return TraeHarness(
         base: base, lifecycle: lifecycle, gateway: gateways[0], other: gateways[1],
         consumerSession: sessions[0], otherSession: sessions[1], owner: owner,

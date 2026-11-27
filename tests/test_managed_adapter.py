@@ -24,8 +24,9 @@ PEER = ROOT / 'tests/Fixtures/acp.py'
 
 
 class CarrierFixture:
-    def __init__(self, directory):
+    def __init__(self, directory, scenario):
         self.directory = directory
+        self.scenario = scenario
         self.server, self.adapter = socket.socketpair()
         self.acquisitions = {}
         self.handles = {}
@@ -87,7 +88,7 @@ class CarrierFixture:
             assert record['checked'] and record['process'] is None
             record['process'] = subprocess.Popen(
                 [sys.executable, str(PEER), 'acp', 'serve'], cwd=self.directory,
-                env={'TRAE_FIXTURE': 'managed'}, stdin=subprocess.PIPE,
+                env={'TRAE_FIXTURE': self.scenario}, stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             record['pid'] = record['process'].pid
         elif op == 'read':
@@ -184,8 +185,8 @@ class ManagedTraeTests(unittest.TestCase):
     def setUp(self):
         self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
-    def managed(self):
-        host = CarrierFixture(self.directory)
+    def managed(self, scenario='managed'):
+        host = CarrierFixture(self.directory, scenario)
         self.addCleanup(host.close)
         fd = host.adapter.fileno()
         bootstrap = (
@@ -233,6 +234,23 @@ class ManagedTraeTests(unittest.TestCase):
 
     def result(self, client, turn):
         return self.wait_for(client, 'turn.result', {'turn_id': turn}, lambda value: value['completed'])
+
+    def test_authentication_required_status_is_retained_and_read_only(self):
+        client, host = self.managed('auth')
+        handle = self.value(client, 'session.open')['session_handle']
+        args = {'session_handle': handle}
+        status = self.wait_for(client, 'session.status', args, lambda value: value['completed'])
+        self.assertEqual(status['state'], 'failed')
+        self.assertTrue(status['cleanup_confirmed'])
+        self.assertEqual(status['error'], {
+            'code': 'native_error',
+            'native_code': -32000,
+            'message': 'Authentication required',
+        })
+        effects = list(host.effects)
+        self.assertEqual(Client.value(self.call(client, 'session.status', args)), status)
+        self.assertEqual(host.effects, effects)
+        self.assertIn((host.handles[handle], 'retire', None), effects)
 
     def test_native_stop_settles_permission_reuses_session_and_distinguishes_retirement(self):
         client, host = self.managed()
