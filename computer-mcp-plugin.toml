@@ -8,7 +8,7 @@ description = "TRAE session automation through its documented ACP interface."
 [[dependencies]]
 id = "trae-cli"
 commands = ["traecli"]
-instructions = "Install the supported TRAE CLI and obtain CLI entitlement. Run traecli login yourself in the TRAE state used by the session, and check it with traecli login status."
+instructions = "Install the supported TRAE CLI and obtain CLI entitlement from TRAE or your organization."
 documentation = "https://docs.trae.cn/cli_command-line-parameters"
 
 [[dependencies]]

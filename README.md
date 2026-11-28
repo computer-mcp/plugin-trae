@@ -59,8 +59,7 @@ for provider state and deployment-specific endpoints.
 
 ## Usage
 
-Run `traecli login` yourself and check the account with `traecli login status`,
-using the same TRAE state as the session. Select the intended project, open a
+Sign in with TRAE CLI on your computer. Select the intended project, open a
 TRAE session and check its status, then start a prompt. Read
 bounded events and the retained turn result, and review native permission requests through the
 host's approval flow. Close the session and confirm cleanup before releasing retained handles.

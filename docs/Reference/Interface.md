@@ -43,7 +43,7 @@ its Host acquisition before open returns. Native setup can still be in progress,
 so inspect status before prompting. You can close the handle immediately and
 check its cleanup receipt. For the pinned CLI's `-32000` / `Authentication required`
 startup response, `trae.session.status` retains the native code and message
-after cleanup. Follow the sign-in steps below before opening another session.
+after cleanup.
 At most four sessions may be live or cleanup-uncertain; at most
 16 session handles and eight turns per session are retained. Capacity evicts
 only confirmed retired sessions or completed turns. Explicit release never
@@ -133,25 +133,16 @@ separate explicit operation.
 
 ## TRAE account and network setup
 
-TRAE owns account sign-in and CLI entitlement. Run `traecli login` yourself,
-run `traecli login status` to check sign-in, and confirm CLI entitlement with
-TRAE or your organization. Run both commands against the state used by the
-session. The adapter starts `traecli acp serve` through the reviewed Host launch
-signature. Session status inspects the retained setup result and runs no account
-command. [TRAE CLI commands](https://docs.trae.cn/cli_command-line-parameters)
+TRAE CLI on the user's computer owns sign-in. TRAE or the user's organization
+grants CLI entitlement. The adapter starts `traecli acp serve` through the
+reviewed Host launch signature and reports its session status.
+[TRAE CLI commands](https://docs.trae.cn/cli_command-line-parameters)
 
-Computer MCP gives the registered provider a persistent private home shared
-across its projects and launches. TRAE's default configuration is
-`$HOME/.trae/traecli.toml` in that home. If your deployment sets `TRAE_HOME`,
-keep it in the provider's private state and use the same directory for sign-in,
-status and ACP. Signing in with your normal shell's default home prepares a
-separate TRAE state. [TRAE environment variables](https://docs.trae.cn/cli_environment-variables)
-
-For a deployment with custom endpoints, obtain the API base URL and any required
-login base URL from your TRAE deployment. Set `TRAECLI_HOST` for the vendor
-process when the deployment requires a custom API base. TRAE documents
-`trae_login_base_url` in `traecli.toml` for the TUI `/login` flow.
-[TRAE configuration reference](https://docs.trae.cn/cli_config-file)
+The registered provider uses a persistent private home. A successful account
+check in a separate terminal does not establish that the registered runtime can
+use that session. For deployments with custom endpoints, use the API base URL
+provided by your organization. TRAE supports `TRAECLI_HOST` for a custom API
+base. [TRAE configuration reference](https://docs.trae.cn/cli_config-file)
 
 If the deployment requires hosts outside the shipped list, use a package that
 declares the exact deployment hosts in `[sandbox].network` as a custom list

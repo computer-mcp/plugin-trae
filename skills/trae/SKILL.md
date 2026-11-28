@@ -7,17 +7,15 @@ description: Use the Computer MCP TRAE plugin to open or resume native sessions,
 
 Use the discovered `trae.*` tools when the user requests TRAE execution. The
 host may add a prefix. The supported CLI and Python runtime must be installed
-separately. The user signs in with `traecli login` and checks the sign-in with
-`traecli login status` in the provider's TRAE state. CLI entitlement comes from
-TRAE or the user's organization.
+separately. The user signs in with TRAE CLI on their computer. CLI entitlement
+comes from TRAE or the user's organization.
 Do not install, log in, create credentials or invoke a model merely to check
 package availability.
 
 1. Open a session in the host-selected project. Use `new`, or provide the
    explicit native session ID for `load`, `resume` or `fork`. Poll status until
    ready. If status reports native code `-32000` and `Authentication required`,
-   relay the error and direct the user to sign in and check CLI entitlement.
-   Open another session after the user has signed in.
+   relay that native status to the caller.
 2. Start the requested prompt and retain both the adapter session handle and
    turn ID. Only one turn runs per session. Use result and cursor-based events
    to observe it; missed events are explicit, not a complete transcript.
