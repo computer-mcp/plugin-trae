@@ -8,19 +8,22 @@ output and ACP agent identity. Optional load, resume, fork and close operations
 require their advertised capabilities. Authentication failures remain explicit;
 the adapter never invokes ACP authentication or vendor login automatically.
 
-The native process starts with an explicit `read-only` or `workspace-write`
-sandbox and `on-request` approval policy. Bypass, automatic reviewer, hook-trust
+The installed contribution uses the reviewed Host launch signature with the
+native `read-only` sandbox. A standalone caller can select `read-only` or
+`workspace-write`. Both use the native `on-request` approval policy. Bypass,
+automatic reviewer, hook-trust
 bypass, arbitrary command/config overrides and persistent permission outcomes
-are not exposed. Native settings and capabilities are not a host-enforced
-sandbox; operations capable of invoking native tools require `full-shell` host
-admission even when the selected native sandbox is read-only.
+are not exposed. Native settings and capabilities do not replace host
+enforcement. Local stdio
+`full-shell` metadata does not itself select host Full access; the host applies
+the reviewed project requirements and its additive effect requirements.
 
 ## Tools
 
 | Tool | Contract |
 | --- | --- |
 | `trae.session.open` | Start a new native session, or load, resume or fork an explicit native ID; return an adapter session handle |
-| `trae.session.list` / `status` | Inspect retained adapter ownership and native identity |
+| `trae.session.list` / `status` | Inspect retained adapter ownership, native identity, startup errors and cleanup |
 | `trae.session.events` | Read bounded setup and idle session updates |
 | `trae.session.prompt` | Start one text prompt and return a turn handle immediately |
 | `trae.session.close` | Cancel the active turn and join native process cleanup |
@@ -31,13 +34,17 @@ admission even when the selected native sandbox is read-only.
 | `trae.permissions.list` / `respond` | Inspect pending native permission requests and explicitly select one transient outcome |
 
 The host may prefix names; discover the actual tools. Open/prompt/permission
-response declare the `full-shell` risk floor. Inspection is read-only, and
+response report `full-shell` native risk metadata. Inspection is read-only, and
 cancel/close/release are destructive. Annotations are not authorization.
 
 `session_handle` and `turn_id` are adapter-owned UUIDs. `native_session_id` is a
-distinct vendor identity for a saved conversation. Open returns while setup is
-in progress; inspect status before prompting. An authentication error is retained
-after cleanup. At most four sessions may be live or cleanup-uncertain; at most
+distinct vendor identity for a saved conversation. A managed handle is bound to
+its Host acquisition before open returns. Native setup can still be in progress,
+so inspect status before prompting. You can close the handle immediately and
+check its cleanup receipt. For the pinned CLI's `-32000` / `Authentication required`
+startup response, `trae.session.status` retains the native code and message
+after cleanup.
+At most four sessions may be live or cleanup-uncertain; at most
 16 session handles and eight turns per session are retained. Capacity evicts
 only confirmed retired sessions or completed turns. Explicit release never
 deletes native persistence.
@@ -63,7 +70,15 @@ unconfirmed cleanup cannot become a successful result.
 Permission requests expose a bounded review record and opaque adapter request
 ID. An explicit response can choose only an offered `allow_once` or
 `reject_once` option, or cancel. Persistent options are never selected.
-Cancellation and permission expiry return ACP's `cancelled` outcome. An
+A queued prompt can settle locally without a native write. A stop after
+dispatch cancels pending permission requests, sends `session/cancel` once, and
+waits for the original correlated response. A settled stop leaves the session
+available for a fresh turn. A stop that fails to settle retires the affected
+session. Explicit close uses native `session/close` when advertised before
+requesting and confirming process retirement.
+
+Cancellation of a pending permission request and permission expiry return ACP's
+`cancelled` outcome. An
 operation is consumed before its response is written; an uncertain write must
 not be automatically replayed. Host authorization applies independently to the
 response tool. Merely reading a request grants nothing. Bounded turn events
@@ -85,3 +100,51 @@ not supplied through prompt arguments.
 
 Fixture protocol, real native handshake, package interoperability and
 authenticated model behavior are separate acceptance classes.
+
+## Reviewed host authority
+
+The manifest requests provider Project write for owner-selected projects. The
+`acp` contribution requires caller Project write by default. Exact inspection
+names `trae.session.list`, `trae.session.status`, `trae.session.events`,
+`trae.turn.result`, `trae.turn.events` and `trae.permissions.list` replace that
+default with Project read. Close, cancellation, release and native permission
+responses retain write requirements. Requirements live only in the reviewed
+manifest; runtime metadata cannot lower them. Plugin use alone grants no project
+access, and caller authority does not supply a missing provider grant.
+
+Reading the shipped skill requires caller Skills and Plugin use. It neither
+executes a native operation nor grants the provider Skills access. This package
+has no CLI contribution or host lifecycle service declaration. Host-selected
+worktree creation/removal and provider teardown belong to the host.
+
+The shipped package uses sandbox execution with Full access off. It requests
+these exact outbound hosts for the public enterprise TRAE CLI deployment.
+[Volcengine domain access reference](https://docs.volcengine.com/docs/trae-cn/domain-access-control?lang=zh)
+
+- `console.enterprise.trae.cn`
+- `lf-cdn.trae.com.cn`
+- `lf-trae.toscdn.com`
+- `p11-market.byteimg.com`
+
+Computer MCP uses the reviewed list as the maximum for the owner's outbound
+selection, subject to applicable policy limits. The declaration uses
+`include_trusted = false`. Native one-time permission responses still require a
+separate explicit operation.
+
+## TRAE account and network setup
+
+TRAE CLI on the user's computer owns sign-in. TRAE or the user's organization
+grants CLI entitlement. The adapter starts `traecli acp serve` through the
+reviewed Host launch signature and reports its session status.
+[TRAE CLI commands](https://docs.trae.cn/cli_command-line-parameters)
+
+The registered provider uses a persistent private home. A successful account
+check in a separate terminal does not establish that the registered runtime can
+use that session. For deployments with custom endpoints, use the API base URL
+provided by your organization. TRAE supports `TRAECLI_HOST` for a custom API
+base. [TRAE configuration reference](https://docs.trae.cn/cli_config-file)
+
+If the deployment requires hosts outside the shipped list, use a package that
+declares the exact deployment hosts in `[sandbox].network` as a custom list
+with `include_trusted = false` and an accompanying purpose. Submit the changed
+declaration for Computer MCP owner review before using the added access.

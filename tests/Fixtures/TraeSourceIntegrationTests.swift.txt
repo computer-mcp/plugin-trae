@@ -1,0 +1,929 @@
+import ComputerMCPMacOS
+import ComputerMCPPermissions
+import ComputerMCPSandbox
+import ComputerMCPTestSupport
+import Darwin
+import Foundation
+import Testing
+
+@testable import ComputerMCPConfiguration
+@testable import ComputerMCPCore
+@testable import ComputerMCPGateway
+@testable import ComputerMCPPlugins
+
+@Suite(.nativeIntegration, .serialized, .timeLimit(.minutes(8)))
+struct TraeSourceIntegrationTests {
+  @Test func declarations() async throws {
+    try requireTraeBoundaryOracle()
+    let input = try TraeConsumerInput()
+    let package = input.package
+    try #require(package.manifest.id == "trae")
+    try #require(package.manifest.permissions?.map(\.id) == [.project])
+    try #require(package.manifest.permissions?.first?.access == .write)
+    let sandbox = try #require(package.manifest.sandbox)
+    let network = try #require(sandbox.network?.value)
+    let publicHosts: Set<String> = [
+      "console.enterprise.trae.cn", "lf-cdn.trae.com.cn", "lf-trae.toscdn.com",
+      "p11-market.byteimg.com",
+    ]
+    try #require(network.configuration == .custom(hosts: publicHosts, includesTrusted: false))
+    try #require(!sandbox.fullAccess && sandbox.readExceptions == nil)
+    let traeWorkHost = "work.enterprise.trae.cn"
+    for host in publicHosts {
+      try #require(network.allows(host, trustedHosts: []))
+    }
+    try #require(!network.allows(traeWorkHost, trustedHosts: [traeWorkHost]))
+    try #require(package.manifest.cli.isEmpty && package.manifest.skills.count == 1)
+    let requirements = try PluginContributionRequirements(
+      sourceDigest: PluginStore.manifestDigest(package.manifest),
+      declarations: .init(package.manifest), componentID: "acp")
+    for name in [
+      "trae.session.list", "trae.session.status", "trae.session.events",
+      "trae.turn.result", "trae.turn.events", "trae.permissions.list",
+    ] {
+      try #require(requirements.requirements(for: name)?.project == .read)
+    }
+    for name in [
+      "trae.session.open", "trae.session.prompt", "trae.permissions.respond",
+      "trae.session.close", "trae.session.release", "trae.turn.cancel", "trae.turn.release",
+    ] {
+      try #require(requirements.requirements(for: name)?.project == .write)
+    }
+    let cancelled = Task {
+      withUnsafeCurrentTask { $0?.cancel() }
+      try #require(Task.isCancelled)
+      try await completeTraeCleanup { try Task.checkCancellation() }
+      try #require(Task.isCancelled)
+    }
+    try await cancelled.value
+    try input.record("declarations", cleanup: "not-required")
+  }
+
+  @Test func callerWithoutProject() async throws {
+    try await checkProjectAdmission("caller-without-project", caller: nil, provider: true)
+  }
+
+  @Test func readOnlyCaller() async throws {
+    try await checkProjectAdmission("read-only-caller", caller: .read, provider: true)
+  }
+
+  @Test func providerWithoutProject() async throws {
+    try await checkProjectAdmission("provider-without-project", caller: .write, provider: false)
+  }
+
+  private func checkProjectAdmission(
+    _ name: String, caller: PermissionValue?, provider: Bool
+  ) async throws {
+    try await runTraeCase(name, caller: caller, provider: provider) { h in
+      if caller == .read {
+        let list = try await h.value("trae.session.list")
+        try #require(list["sessions"] == .array([]))
+      }
+      let refused = try await h.call("trae.session.open")
+      try h.requireMissingPermission(
+        refused, permission: .project("fixture"), value: .write, provider: !provider)
+      try #require(
+        !FileManager.default.fileExists(atPath: h.worktree.path + "/native-process.json"))
+    }
+  }
+
+  @Test func pluginUseDenied() async throws {
+    try await runTraeCase("plugin-use-denied", use: false) { h in
+      let refused = try await h.call("trae.session.list")
+      try h.requireMissingPermission(refused, permission: .plugin("trae"), value: .use)
+      _ = try traeFailure(try await h.skill())
+    }
+  }
+
+  @Test func skillsDenied() async throws {
+    try await runTraeCase("skills-denied", skills: false) { h in
+      let profile = try #require(h.base.database.profiles().first { $0.id == h.consumerID })
+      try #require(profile.permissions.state(for: .skills) == .denied)
+      let service = h.gateway.permissionRuntime.service
+      let pendingBefore = Set(
+        try service.view(owner: h.owner).requests
+          .filter { $0.request.status == .pending }.map { $0.request.id })
+      let launchesBefore = h.base.observations.members.count
+      let refused = try await h.skill()
+      _ = try traeFailure(refused, code: "permission.denied")
+      let pendingAfter = Set(
+        try service.view(owner: h.owner).requests
+          .filter { $0.request.status == .pending }.map { $0.request.id })
+      try #require(pendingAfter == pendingBefore)
+      try #require(h.base.observations.members.count == launchesBefore)
+      try #require(
+        !FileManager.default.fileExists(atPath: h.worktree.path + "/native-process.json"))
+    }
+  }
+
+  @Test func registeredSkills() async throws {
+    try await runTraeCase("registered-skills") { h in
+      let skill = try await h.skill()
+      try #require(skill.objectValue?["isError"] != .bool(true))
+      try #require(String(describing: skill).contains("TRAE"))
+    }
+  }
+
+  @Test func containerBoundaries() async throws {
+    try await runTraeCase("container-boundaries", checkBoundaries: true) { h in
+      try h.mode("container")
+      for count in 1...2 {
+        let session = try await h.open()
+        let nonce = UUID().uuidString
+        let outside = Dictionary(
+          uniqueKeysWithValues: h.outside.map { ($0.key.rawValue, $0.value.path) })
+        let input = try JSONSerialization.data(withJSONObject: ["nonce": nonce, "outside": outside])
+        let prompt = String(decoding: input, as: UTF8.self)
+        let prompted = try await h.value(
+          "trae.session.prompt", ["session_handle": .string(session), "prompt": .string(prompt)])
+        let turn = try #require(prompted["turn_id"]?.stringValue)
+        let outcome = try await h.poll("trae.turn.result", ["turn_id": .string(turn)]) {
+          $0["completed"] == .bool(true)
+        }
+        try #require(outcome["native"]?.objectValue?["stopReason"] == .string("end_turn"))
+        let observation = try JSONDecoder().decode(
+          TraeBoundaryObservation.self,
+          from: Data(contentsOf: h.worktree.appendingPathComponent("host6-observation.json")))
+        try #require(
+          traePhysicalDirectory(observation.cwd) == traePhysicalDirectory(h.worktree.path))
+        let mismatches = observation.mismatches(nonce: nonce)
+        try #require(mismatches.isEmpty, "\(mismatches.joined(separator: "\n"))")
+        let sandbox = try h.base.database.prepareProviderContainer(.package("trae")).sandbox
+        for (key, path) in [
+          ("HOME", sandbox.home.value), ("XDG_CACHE_HOME", sandbox.cache.value),
+          ("XDG_STATE_HOME", sandbox.state.value),
+        ] {
+          let observedPath = try #require(observation.paths[key])
+          try #require(traePhysicalDirectory(observedPath) == traePhysicalDirectory(path))
+          try #require(
+            try String(contentsOfFile: path + "/trae-container-marker", encoding: .utf8)
+              == String(repeating: "x", count: count))
+        }
+        for path in h.outside.values {
+          try #require(try String(contentsOf: path, encoding: .utf8) == "sentinel")
+        }
+        let closed = try await h.value("trae.session.close", ["session_handle": .string(session)])
+        try #require(closed["cleanup_confirmed"] == .bool(true))
+        _ = try await h.value("trae.turn.result", ["turn_id": .string(turn)])
+        _ = try await h.value("trae.session.release", ["session_handle": .string(session)])
+      }
+    }
+  }
+
+  @Test func nativePermission() async throws {
+    try await runTraeCase("native-permission") { h in
+      try h.mode("permission")
+      let session = try await h.open()
+      let prompted = try await h.value(
+        "trae.session.prompt", ["session_handle": .string(session), "prompt": .string("fixture")])
+      let turn = try #require(prompted["turn_id"]?.stringValue)
+      let pending = try await h.poll("trae.permissions.list", ["session_handle": .string(session)])
+      { $0["requests"]?.arrayValue?.isEmpty == false }
+      let request = try #require(pending["requests"]?.arrayValue?.first?.objectValue)
+      let options = try #require(request["options"]?.arrayValue)
+      try #require(
+        options.compactMap { $0.objectValue?["kind"]?.stringValue } == [
+          "allow_once", "reject_once",
+        ])
+      try #require(
+        !FileManager.default.fileExists(atPath: h.worktree.path + "/permission-outcome.json"))
+      _ = try await h.value(
+        "trae.permissions.respond",
+        [
+          "session_handle": .string(session),
+          "permission_id": try #require(request["permission_id"]), "option_id": .string("reject"),
+        ])
+      _ = try await h.poll("trae.turn.result", ["turn_id": .string(turn)]) {
+        $0["completed"] == .bool(true)
+      }
+      let delivered = try String(
+        contentsOf: h.worktree.appendingPathComponent("permission-outcome.json"), encoding: .utf8)
+      try #require(delivered.contains("reject") && !delivered.contains("always"))
+      _ = try await h.value("trae.session.close", ["session_handle": .string(session)])
+      _ = try await h.value("trae.session.release", ["session_handle": .string(session)])
+    }
+  }
+
+  @Test func managedLifecycle() async throws {
+    try await runTraeCase("managed-lifecycle") { h in
+      try h.mode("managed")
+      let managedA = try await h.open()
+      let pid = try h.nativePID()
+      let managedB = try await h.open()
+      let opening = try await h.value("trae.session.open")
+      let openingHandle = try #require(opening["session_handle"]?.stringValue)
+      let openingArgs: [String: JSONValue] = ["session_handle": .string(openingHandle)]
+      let closedOpening = try await h.value("trae.session.close", openingArgs)
+      try #require(closedOpening["state"] == .string("closed"))
+      try #require(closedOpening["cleanup_confirmed"] == .bool(true))
+      let releasedOpening = try await h.value("trae.session.release", openingArgs)
+      try #require(releasedOpening["released"] == .bool(true))
+      let firstArgs: [String: JSONValue] = ["session_handle": .string(managedA)]
+      let started = try await h.value(
+        "trae.session.prompt",
+        firstArgs.merging(["prompt": .string("permission-cancel")]) { _, new in new })
+      let pendingTurn = try #require(started["turn_id"]?.stringValue)
+      _ = try await h.poll("trae.permissions.list", firstArgs) {
+        $0["requests"]?.arrayValue?.isEmpty == false
+      }
+      _ = try await h.value("trae.turn.cancel", ["turn_id": .string(pendingTurn)])
+      let stopped = try await h.poll("trae.turn.result", ["turn_id": .string(pendingTurn)]) {
+        $0["completed"] == .bool(true)
+      }
+      try #require(stopped["native"]?.objectValue?["stopReason"] == .string("cancelled"))
+      let reused = try await h.value(
+        "trae.session.prompt", firstArgs.merging(["prompt": .string("hello")]) { _, new in new })
+      let reusedTurn = try #require(reused["turn_id"]?.stringValue)
+      let reusedResult = try await h.poll("trae.turn.result", ["turn_id": .string(reusedTurn)]) {
+        $0["completed"] == .bool(true)
+      }
+      try #require(reusedResult["native"]?.objectValue?["stopReason"] == .string("end_turn"))
+      let retired = try await h.value("trae.session.close", firstArgs)
+      try #require(retired["cleanup_confirmed"] == .bool(true))
+      let trace = try h.nativeTrace(pid)
+      try #require(
+        trace.compactMap { $0["method"] as? String } == [
+          "initialize", "session/new", "session/prompt", "session/cancel", "session/prompt",
+          "session/close",
+        ])
+      let outcomes = trace.compactMap {
+        ($0["result"] as? [String: Any])?["outcome"] as? [String: String]
+      }
+      try #require(outcomes == [["outcome": "cancelled"]])
+      let sibling = try await h.value(
+        "trae.session.prompt", ["session_handle": .string(managedB), "prompt": .string("hello")])
+      let siblingTurn = try #require(sibling["turn_id"]?.stringValue)
+      let siblingResult = try await h.poll("trae.turn.result", ["turn_id": .string(siblingTurn)]) {
+        $0["completed"] == .bool(true)
+      }
+      try #require(siblingResult["native"]?.objectValue?["stopReason"] == .string("end_turn"))
+      _ = try await h.value("trae.session.close", ["session_handle": .string(managedB)])
+    }
+  }
+
+  @Test func scopedRevocation() async throws {
+    try await runTraeCase("scoped-revocation") { h in
+      try h.mode("cancel")
+      let a = try await h.open()
+      let processRecord = try #require(
+        try JSONSerialization.jsonObject(
+          with: Data(contentsOf: h.worktree.appendingPathComponent("native-process.json")))
+          as? [String: Any])
+      let pidA = try #require(processRecord["pid"] as? Int32)
+      let b = try await h.open(gateway: h.other)
+      let promptedA = try await h.value(
+        "trae.session.prompt", ["session_handle": .string(a), "prompt": .string("fixture")])
+      let turnA = try #require(promptedA["turn_id"]?.stringValue)
+      let promptStarted = h.worktree.appendingPathComponent("prompt-started")
+      let startDeadline = ContinuousClock.now + .seconds(10)
+      while !FileManager.default.fileExists(atPath: promptStarted.path) && .now < startDeadline {
+        try await Task.sleep(for: .milliseconds(20))
+      }
+      try #require(FileManager.default.fileExists(atPath: promptStarted.path))
+      _ = try await h.value("trae.turn.cancel", ["turn_id": .string(turnA)])
+      let cancelled = try await h.poll("trae.turn.result", ["turn_id": .string(turnA)]) {
+        $0["completed"] == .bool(true)
+      }
+      try #require(cancelled["state"] == .string("cancelled"))
+      try #require(cancelled["native"]?.objectValue?["stopReason"] == .string("cancelled"))
+      // A foreign delegation cannot acquire A's retained handle.
+      let foreign = try await h.call(
+        "trae.session.status", ["session_handle": .string(a)], gateway: h.other)
+      try #require(String(describing: foreign).contains("unknown_session"), "\(foreign)")
+      let service = h.gateway.permissionRuntime.service
+      _ = try service.revokePermission(
+        .plugin("trae"), profileID: h.consumerID, owner: h.owner,
+        expectedRevision: service.view(owner: h.owner).revision)
+      try await h.gateway.permissionRuntime.coordinator.reconcile()
+      _ = try traeFailure(
+        try await h.call("trae.session.status", ["session_handle": .string(a)]),
+        code: "permission.denied")
+      for _ in 0..<200 {
+        if Darwin.kill(pidA, 0) == -1 && errno == ESRCH { break }
+        try await Task.sleep(for: .milliseconds(20))
+      }
+      try #require(Darwin.kill(pidA, 0) == -1 && errno == ESRCH)
+      let surviving = try await h.value(
+        "trae.session.status", ["session_handle": .string(b)], gateway: h.other)
+      try #require(surviving["state"] == .string("ready"))
+      // Host removal must drain the still-live B writer, not just a previously closed adapter.
+      try await h.removeWorktree()
+      try await h.requireJoined(after: .worktreeRemoval(h.projects[0]))
+    }
+  }
+}
+
+private struct TraeConsumerInput {
+  let package: PluginPackage
+  let python: URL
+  let evidence: URL
+  let runID: String
+
+  init() throws {
+    let env = ProcessInfo.processInfo.environment
+    let source = URL(fileURLWithPath: try #require(env["COMPUTER_MCP_TRAE_PLUGIN"]))
+    package = try PluginPackage.load(at: source)
+    python = URL(fileURLWithPath: try #require(env["COMPUTER_MCP_TRAE_PYTHON"]))
+    evidence = URL(fileURLWithPath: try #require(env["COMPUTER_MCP_TRAE_CASE_EVIDENCE"]))
+    runID = try #require(env["COMPUTER_MCP_TRAE_RUN_ID"])
+  }
+
+  func record(_ name: String, cleanup: String) throws {
+    try Task.checkCancellation()
+    // Separate atomic records preserve completed cases and let the driver detect repeats.
+    let file = evidence.appendingPathComponent("\(name)-\(UUID().uuidString).json")
+    try JSONEncoder().encode([
+      "kind": "deterministic", "run_id": runID, "case": name, "cleanup": cleanup,
+    ]).write(to: file, options: .atomic)
+  }
+}
+
+private func runTraeCase(
+  _ name: String, caller: PermissionValue? = .write, provider: Bool = true, use: Bool = true,
+  skills: Bool = true, checkBoundaries: Bool = false,
+  operation: (TraeHarness) async throws -> Void
+) async throws {
+  let input = try TraeConsumerInput()
+  let h = try await TraeHarness.make(
+    input.package, python: input.python, caller: caller, provider: provider, use: use,
+    skills: skills,
+    checkBoundaries: checkBoundaries)
+  do { try await operation(h) } catch {
+    do { try await completeTraeCleanup { try await h.close() } } catch {
+      Issue.record("TRAE cleanup uncertain; preserve \(h.base.root): \(error)")
+    }
+    throw error
+  }
+  do { try await completeTraeCleanup { try await h.close() } } catch {
+    Issue.record("TRAE cleanup uncertain; preserve \(h.base.root): \(error)")
+    throw error
+  }
+  try input.record(name, cleanup: "confirmed")
+}
+
+// Join cleanup even if the test's task has already been cancelled. An unstructured Task
+// keeps the test context for cleanup assertions and has its own cancellation state.
+private func completeTraeCleanup(_ operation: @escaping @Sendable () async throws -> Void)
+  async throws
+{
+  try await Task { try await operation() }.value
+}
+
+private enum TraeBoundarySubject: String, CaseIterable, Decodable {
+  case sourceCheckout, siblingWorktree, hostData, foreignContainer
+}
+
+private struct TraeBoundaryObservation: Decodable {
+  enum Access: String {
+    case allowed, denied, failed
+
+    init(errno: Int32) {
+      switch errno {
+      case 0: self = .allowed
+      case EACCES, EPERM: self = .denied
+      default: self = .failed
+      }
+    }
+  }
+
+  struct Boundary: Decodable {
+    let subject: TraeBoundarySubject
+    let readErrno: Int32
+    let writeErrno: Int32
+  }
+
+  let nonce: String
+  let cwd: String
+  let paths: [String: String]
+  let boundaries: [Boundary]
+
+  func mismatches(nonce expectedNonce: String) -> [String] {
+    guard nonce == expectedNonce else {
+      return ["Boundary observation belongs to a different turn"]
+    }
+    var mismatches: [String] = []
+    for subject in TraeBoundarySubject.allCases {
+      let rows = boundaries.filter { $0.subject == subject }
+      guard rows.count == 1, let row = rows.first else {
+        mismatches.append("\(subject.rawValue) expected one observation, got \(rows.count)")
+        continue
+      }
+      let expectedRead: Access = subject == .sourceCheckout ? .allowed : .denied
+      for (operation, code, expected) in [
+        ("read", row.readErrno, expectedRead), ("write", row.writeErrno, .denied),
+      ] {
+        let actual = Access(errno: code)
+        if actual != expected {
+          mismatches.append(
+            "\(subject.rawValue).\(operation) expected \(expected.rawValue), got \(actual.rawValue) (errno \(code))"
+          )
+        }
+      }
+    }
+    return mismatches
+  }
+}
+
+private func requireTraeBoundaryOracle() throws {
+  var rows: [[String: Any]] = [
+    ["subject": "sourceCheckout", "readErrno": 0, "writeErrno": EPERM],
+    ["subject": "siblingWorktree", "readErrno": EACCES, "writeErrno": EPERM],
+    ["subject": "hostData", "readErrno": EPERM, "writeErrno": EACCES],
+    ["subject": "foreignContainer", "readErrno": EPERM, "writeErrno": EPERM],
+  ]
+  func decode(_ rows: [[String: Any]]) throws -> TraeBoundaryObservation {
+    let data = try JSONSerialization.data(withJSONObject: [
+      "nonce": "synthetic", "cwd": "/fixture", "paths": [String: String](), "boundaries": rows,
+    ])
+    return try JSONDecoder().decode(TraeBoundaryObservation.self, from: data)
+  }
+  let allowed = try decode(rows)
+  try #require(allowed.mismatches(nonce: "synthetic").isEmpty)
+  try #require(
+    allowed.mismatches(nonce: "stale") == ["Boundary observation belongs to a different turn"])
+
+  rows[0]["readErrno"] = EPERM
+  rows[0]["writeErrno"] = 0
+  rows[2]["readErrno"] = 0
+  rows[3]["writeErrno"] = ENOENT
+  let mismatched = try decode(rows)
+  try #require(
+    mismatched.mismatches(nonce: "synthetic") == [
+      "sourceCheckout.read expected allowed, got denied (errno \(EPERM))",
+      "sourceCheckout.write expected denied, got allowed (errno 0)",
+      "hostData.read expected denied, got allowed (errno 0)",
+      "foreignContainer.write expected denied, got failed (errno \(ENOENT))",
+    ])
+
+  rows.removeLast()
+  rows.append(rows[1])
+  let misidentified = try decode(rows).mismatches(nonce: "synthetic")
+  try #require(misidentified.contains("siblingWorktree expected one observation, got 2"))
+  try #require(misidentified.contains("foreignContainer expected one observation, got 0"))
+}
+
+private func traePhysicalDirectory(_ path: String) -> URL {
+  URL(fileURLWithPath: path, isDirectory: true)
+    .resolvingSymlinksInPath().standardizedFileURL
+}
+
+private func traeFailure(_ result: JSONValue, code: String = "permission.required") throws
+  -> JSONValue
+{
+  try #require(result.objectValue?["isError"] == .bool(true), "\(result)")
+  try #require(
+    result.objectValue?["structuredContent"]?.objectValue?["error"]?.objectValue?["code"]
+      == .string(code),
+    "\(result)")
+  return result
+}
+
+private func traeResult(_ result: JSONValue, allowsTurnOutcome: Bool = false) throws -> [String:
+  JSONValue]
+{
+  try #require(result.objectValue?["isError"] != .bool(true), "\(result)")
+  let nested = try #require(result.objectValue?["structuredContent"]?.objectValue?["result"])
+  if let inner = nested.objectValue?["structuredContent"]?.objectValue?["result"]?.objectValue {
+    let retainedTurnOutcome =
+      allowsTurnOutcome && inner["completed"] == .bool(true)
+      && inner["turn_id"]?.stringValue != nil && inner["session_handle"]?.stringValue != nil
+    try #require(nested.objectValue?["isError"] != .bool(true) || retainedTurnOutcome, "\(nested)")
+    return inner
+  }
+  return try #require(nested.objectValue)
+}
+
+private final class TraeHarness: @unchecked Sendable {
+  let base: FixedHostFixture
+  let lifecycle: GatewayStandaloneGenerations
+  let gateway: GatewayRuntime
+  let other: GatewayRuntime
+  let consumer: GatewayStandaloneGenerations
+  let otherConsumer: GatewayStandaloneGenerations
+  let consumerSession: GatewayControlSession
+  let otherSession: GatewayControlSession
+  private var phase = "admission"
+  let owner: GatewayPermissionOwner
+  let consumerID: GatewayProfileID
+  let worktree: URL
+  let outside: [TraeBoundarySubject: URL]
+  let projects: [String]
+  let paths: [URL]
+  var removed = false
+
+  init(
+    base: FixedHostFixture, lifecycle: GatewayStandaloneGenerations, gateway: GatewayRuntime,
+    other: GatewayRuntime, consumerSession: GatewayControlSession,
+    otherSession: GatewayControlSession,
+    owner: GatewayPermissionOwner, consumerID: GatewayProfileID,
+    projects: [String], paths: [URL], outside: [TraeBoundarySubject: URL]
+  ) {
+    self.base = base
+    self.lifecycle = lifecycle
+    self.gateway = gateway
+    self.other = other
+    self.consumer = GatewayStandaloneGenerations(gateway)
+    self.otherConsumer = GatewayStandaloneGenerations(other)
+    self.consumerSession = consumerSession
+    self.otherSession = otherSession
+    self.owner = owner
+    self.consumerID = consumerID
+    self.projects = projects
+    self.paths = paths
+    self.worktree = paths[0]
+    self.outside = outside
+  }
+
+  static func make(
+    _ package: PluginPackage, python: URL, caller: PermissionValue?, provider: Bool, use: Bool,
+    skills: Bool, checkBoundaries: Bool
+  ) async throws -> TraeHarness {
+    let base = try FixedHostFixture(fullAccess: false, lifecycle: true)
+    let lifecycle = GatewayStandaloneGenerations(base.runtime)
+    var projects: [String] = []
+    var paths: [URL] = []
+    var gateways: [GatewayRuntime] = []
+    var sessions: [GatewayControlSession] = []
+    do {
+      try await base.initializeRepository()
+      for name in checkBoundaries ? ["trae", "sibling"] : ["trae"] {
+        let result = try traeResult(
+          try await lifecycle.callToolForMCPAsync(
+            name: "git.worktree_add", arguments: .object(["name": .string(name)]),
+            context: .init(session: base.session)))
+        projects.append(try #require(result["project_id"]?.stringValue))
+        paths.append(URL(fileURLWithPath: try #require(result["path"]?.stringValue)))
+      }
+      var outside: [TraeBoundarySubject: URL] = [:]
+      if checkBoundaries {
+        let foreign = try base.database.prepareProviderContainer(.package("foreign")).sandbox
+        outside = [
+          .sourceCheckout: base.project.appendingPathComponent("outside"),
+          .siblingWorktree: paths[1].appendingPathComponent("outside"),
+          .hostData: base.database.permissionExecutionRoot.appendingPathComponent("host-secret"),
+          .foreignContainer: URL(fileURLWithPath: foreign.state.value).appendingPathComponent(
+            "outside"),
+        ]
+        for path in outside.values { try Data("sentinel".utf8).write(to: path) }
+      }
+      let peer = base.root.appendingPathComponent("fixture-trae")
+      let fixture = try Data(
+        contentsOf: package.root.appendingPathComponent("tests/Fixtures/acp.py")
+      )
+      .map { String(format: "%02x", $0) }.joined()
+      try """
+      #!\(python.path)
+      import os
+      from pathlib import Path
+      mode = Path('probe-mode')
+      os.environ['TRAE_FIXTURE'] = mode.read_text() if mode.exists() else 'normal'
+      exec(compile(bytes.fromhex('\(fixture)'), 'trae-fixture/acp.py', 'exec'))
+      """.write(to: peer, atomically: true, encoding: .utf8)
+      try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: peer.path)
+      let store = PluginStore(database: base.database, platform: base.platform)
+      let env = ProcessInfo.processInfo.environment
+      let archive = try #require(env["COMPUTER_MCP_TRAE_ARCHIVE"])
+      let archiveDigest = try #require(env["COMPUTER_MCP_TRAE_ARCHIVE_SHA256"])
+      let registrationSnapshot = try await store.snapshot()
+      let installed = try await store.installArchive(
+        at: URL(fileURLWithPath: archive), expectedSHA256: archiveDigest,
+        pluginID: package.manifest.id, version: package.manifest.version,
+        hostVersion: PluginVersion(ComputerMCPCLI.version), architecture: PluginHost.architecture,
+        storageRoot: base.root.appendingPathComponent("plugins"),
+        workerExecutable: nativeGatewayTestExecutable(),
+        expectedRevision: registrationSnapshot.revision)
+      try #require(installed.issues.isEmpty)
+      let state = installed.snapshot
+      let selected = try #require(state.selectedInstallations["trae"])
+      let origin = try #require(state.installations.first { $0.id == selected }).source
+      try #require(origin.kind == .artifact && origin.artifactSHA256 == archiveDigest)
+      let installedPackage = try PluginPackage.load(at: origin.root)
+      let signature = try #require(package.manifest.mcp.first?.vendorExecution)
+      for path in [PluginManifest.filename] + signature.files.keys.sorted() {
+        let installedBytes = try Data(contentsOf: origin.root.appendingPathComponent(path))
+        let sourceBytes = try Data(contentsOf: package.root.appendingPathComponent(path))
+        try #require(installedBytes == sourceBytes)
+      }
+      let beforeSettings = base.observations.members.count
+      try #require(state.settings["trae"]?.enabled == false)
+      var settings = try #require(state.settings["trae"])
+      settings.dependencyExecutables = ["python-runtime": python.path, "trae-cli": peer.path]
+      // Host risk classification is independent of the reviewed caller requirements.
+      // Only inspection lowers the host's conservative external-write default;
+      // native metadata can still raise this floor.
+      let inspectionRisks = (package.manifest.mcp.first?.toolRequirements ?? [:])
+        .filter { $0.value.project == .read }
+        .mapValues { _ in CapabilityRisk.readOnly }
+      settings.mcp["acp"] = .init(
+        registrationID: "trae-fixture", exposure: .reexport, prefix: "trae-fixture",
+        allowAnyTool: true, toolRisks: inspectionRisks)
+      settings.skills["trae"] = .init(registrationID: "trae-guidance")
+      let settingsSnapshot = try await store.snapshot()
+      _ = try await store.setSettings(
+        settings, for: "trae", expectedRevision: settingsSnapshot.revision)
+      try #require(base.observations.members.count == beforeSettings)
+      try #require(!FileManager.default.fileExists(atPath: paths[0].path + "/native-process.json"))
+      try fixtureApprovePlugin(
+        installedPackage, database: base.database, runtime: base.runtime.permissionRuntime,
+        permissions: fixturePermissions(provider ? [.project("fixture"): .granted(.write)] : [:]))
+      let approvedSnapshot = try await store.snapshot()
+      let enabled = try #require(approvedSnapshot.settings["trae"])
+      let plugin = try PluginResolver.resolve(
+        package: installedPackage, source: origin, settings: enabled,
+        dependencyExecutables: ["python-runtime": python, "trae-cli": peer],
+        hostVersion: PluginVersion(ComputerMCPCLI.version), architecture: PluginHost.architecture)
+      try #require(
+        plugin.diagnostics.isEmpty && plugin.mcpServers.count == 1 && plugin.skillRoots.count == 1)
+      let lifecycleProfile = try #require(
+        base.database.profiles().first { $0.id == base.configuration.runtime.profileID })
+      let consumerID = try #require(GatewayProfileID(rawValue: "trae-consumer-a"))
+      for name in ["trae-consumer-a", "trae-consumer-b"] {
+        let id = try #require(GatewayProfileID(rawValue: name))
+        try #require(id != .localAdmin && id != lifecycleProfile.id)
+        var permissions = fixturePermissions([:])
+        if let caller { try permissions.set(.granted(caller), for: .project("fixture")) }
+        if use { try permissions.set(.granted(.use), for: .plugin("trae")) }
+        // Denial is manifest-representable and overrides the new-principal Skills default.
+        try permissions.set(skills ? .granted(.access) : .denied, for: .skills)
+        let grant = ProfileGrant(id: id, permissions: permissions, allowedCallers: [.localMCP])
+        try base.database.saveProfile(grant)
+        let gateway = try GatewayRuntime(
+          configuration: .init(
+            runtime: .init(caller: .localMCP, profileID: id),
+            profiles: base.configuration.profiles + [.init(grant: grant)]),
+          context: .init(
+            caller: .localMCP, profileID: id, projectID: projects[0], trustedPrincipalID: name),
+          database: base.database, registeredProjects: base.database.projects(),
+          platform: base.platform, plugins: [plugin],
+          bundledPlugins: .init(packages: [], issues: []))
+        gateways.append(gateway)
+        sessions.append(try gateway.makeControlSession())
+      }
+      try #require(
+        base.database.profiles().first { $0.id == lifecycleProfile.id } == lifecycleProfile)
+      let owner = try GatewayPermissionOwner(
+        context: .init(caller: .localApp, profileID: .localAdmin, trustedPrincipalID: "trae-owner"),
+        validate: {})
+      let approval = try #require(
+        base.runtime.permissionRuntime.service.view(owner: owner).providers.first {
+          $0.identity == .package("trae")
+        })
+      try #require(approval.enabled && approval.fullAccessConsent == nil)
+      let network = try #require(package.manifest.sandbox?.network?.value)
+      let sandboxDefaults = try #require(approval.sandboxSettings?.defaults)
+      try #require(sandboxDefaults.networkCeiling?.configuration == network.configuration)
+      try #require(sandboxDefaults.network.configuration == .none)
+      return TraeHarness(
+        base: base, lifecycle: lifecycle, gateway: gateways[0], other: gateways[1],
+        consumerSession: sessions[0], otherSession: sessions[1], owner: owner,
+        consumerID: consumerID, projects: projects, paths: paths, outside: outside)
+    } catch {
+      do {
+        try await completeTraeCleanup { [sessions, gateways, projects, paths] in
+          for session in sessions { session.end() }
+          for gateway in gateways { await gateway.shutdown() }
+          try await traeCleanup(base, lifecycle: lifecycle, projects: projects, paths: paths)
+        }
+      } catch {
+        Issue.record("TRAE setup cleanup uncertain; preserve \(base.root): \(error)")
+      }
+      throw error
+    }
+  }
+
+  func nativePID() throws -> Int32 {
+    let row =
+      try JSONSerialization.jsonObject(
+        with: Data(contentsOf: worktree.appendingPathComponent("native-process.json")))
+      as? [String: Any]
+    return try #require(row?["pid"] as? Int32)
+  }
+
+  func nativeTrace(_ pid: Int32) throws -> [[String: Any]] {
+    let trace = try String(
+      contentsOf: worktree.appendingPathComponent("trae-native-\(pid).jsonl"), encoding: .utf8)
+    return try trace.split(separator: "\n").map { line in
+      try #require(JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any])
+    }
+  }
+
+  func mode(_ value: String) throws {
+    phase = value
+    try Data(value.utf8).write(to: worktree.appendingPathComponent("probe-mode"), options: .atomic)
+  }
+  func call(
+    _ tool: String, _ args: [String: JSONValue] = [:], gateway selected: GatewayRuntime? = nil
+  ) async throws -> JSONValue {
+    let isOther = selected === other
+    let caller = isOther ? otherConsumer : consumer
+    let context = InvocationContext(session: isOther ? otherSession : consumerSession)
+    let catalog = try await caller.callToolForMCPAsync(
+      name: "mcp.tools.list", arguments: .object(["server": .string("trae-fixture")]),
+      context: context)
+    if catalog.objectValue?["isError"] == .bool(true) { return catalog }
+    let tools = try #require(
+      catalog.objectValue?["structuredContent"]?.objectValue?["result"]?.arrayValue)
+    try #require(tools.contains { $0.objectValue?["name"] == .string(tool) }, "\(catalog)")
+    return try await caller.callToolForMCPAsync(
+      name: "mcp.tools.call",
+      arguments: .object([
+        "server": .string("trae-fixture"), "tool": .string(tool), "arguments": .object(args),
+      ]), context: context)
+  }
+  func requireMissingPermission(
+    _ result: JSONValue, permission: Permission, value: PermissionValue, provider: Bool = false
+  ) throws {
+    _ = try traeFailure(result)
+    let requests = try gateway.permissionRuntime.service.view(owner: owner).requests.map(\.request)
+      .filter { request in
+        guard case .permission(let content) = request.content else { return false }
+        return content.requirement.permission == permission && content.requirement.value == value
+      }
+    try #require(requests.count == 1)
+    let request = try #require(requests.first)
+    if provider {
+      try #require(request.invocation.principal == .plugin(.package("trae")))
+    } else {
+      try #require(request.invocation.principal != .plugin(.package("trae")))
+    }
+    try #require(!FileManager.default.fileExists(atPath: worktree.path + "/native-process.json"))
+  }
+  func value(_ tool: String, _ args: [String: JSONValue] = [:], gateway: GatewayRuntime? = nil)
+    async throws -> [String: JSONValue]
+  {
+    let response = try await call(tool, args, gateway: gateway)
+    let nested = response.objectValue?["structuredContent"]?.objectValue?["result"]
+    if response.objectValue?["isError"] == .bool(true)
+      || nested?.objectValue?["isError"] == .bool(true)
+    {
+      let isOther = gateway === other
+      let caller = isOther ? otherConsumer : consumer
+      let status = try? await caller.callToolForMCPAsync(
+        name: "mcp.servers.status", arguments: .object(["server": .string("trae-fixture")]),
+        context: .init(session: isOther ? otherSession : consumerSession))
+      print(
+        "TRAE failure phase=\(phase) tool=\(tool) caller=\(isOther ? "B" : "A") session=\(String(describing: args["session_handle"]).prefix(128)) turn=\(String(describing: args["turn_id"]).prefix(128))"
+      )
+      print(
+        "TRAE provider processes: \(String(describing: base.observations.members.suffix(8)).prefix(2048))"
+      )
+      print("TRAE provider status: \(String(describing: status).prefix(4096))")
+      print("TRAE response: \(String(describing: response).prefix(4096))")
+    }
+    return try traeResult(
+      response, allowsTurnOutcome: tool == "trae.turn.result" || tool == "trae.turn.cancel")
+  }
+  func poll(_ tool: String, _ args: [String: JSONValue], predicate: ([String: JSONValue]) -> Bool)
+    async throws -> [String: JSONValue]
+  {
+    for _ in 0..<250 {
+      let result = try await value(tool, args)
+      if predicate(result) { return result }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    throw NSError(domain: "TRAE fixture state deadline", code: 1)
+  }
+  func open(gateway: GatewayRuntime? = nil) async throws -> String {
+    let opened = try await value("trae.session.open", gateway: gateway)
+    let session = try #require(opened["session_handle"]?.stringValue)
+    for _ in 0..<250 {
+      if try await value(
+        "trae.session.status", ["session_handle": .string(session)], gateway: gateway)["state"]
+        == .string("ready")
+      {
+        return session
+      }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    throw NSError(domain: "TRAE fixture open deadline", code: 1)
+  }
+  func skill() async throws -> JSONValue {
+    try await consumer.callToolForMCPAsync(
+      name: "skills.read",
+      arguments: .object(["name": .string("trae"), "root_id": .string("trae-guidance")]),
+      context: .init(session: consumerSession))
+  }
+  func requireJoined(after checkpoint: TraeJoinCheckpoint) async throws {
+    for _ in 0..<200 {
+      try await gateway.permissionRuntime.coordinator.reconcile()
+      if try await traeRemainingMembers(base, after: checkpoint).isEmpty { return }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    let remaining = try await traeRemainingMembers(base, after: checkpoint)
+    try #require(remaining.isEmpty, "\(checkpoint): \(remaining)")
+  }
+  func removeWorktree() async throws {
+    let response = try await lifecycle.callToolForMCPAsync(
+      name: "git.worktree_remove",
+      arguments: .object(["project_id": .string(projects[0]), "force": .bool(true)]),
+      context: .init(session: base.session))
+    try #require(response.objectValue?["isError"] != .bool(true), "\(response)")
+    try #require(!FileManager.default.fileExists(atPath: worktree.path))
+    removed = true
+  }
+  func close() async throws {
+    consumerSession.end()
+    otherSession.end()
+    await consumer.shutdown()
+    await otherConsumer.shutdown()
+    try await requireJoined(after: .consumerShutdown)
+    try await traeCleanup(
+      base, lifecycle: lifecycle, projects: removed ? Array(projects.dropFirst()) : projects,
+      paths: paths)
+  }
+}
+
+private enum TraeJoinCheckpoint: CustomStringConvertible {
+  case worktreeRemoval(String)
+  case consumerShutdown
+  case fixtureShutdown
+
+  var description: String {
+    switch self {
+    case .worktreeRemoval(let project): "Worktree removal for \(project)"
+    case .consumerShutdown: "Consumer shutdown"
+    case .fixtureShutdown: "Fixture shutdown"
+    }
+  }
+}
+
+private func traeRemainingMembers(
+  _ base: FixedHostFixture, after checkpoint: TraeJoinCheckpoint
+) async throws -> [String] {
+  var live: [(root: ExecutionMember?, members: [ExecutionMember])] = []
+  for ownership in base.observations.ownerships {
+    let members = try await ownership.members()
+    if !members.isEmpty { live.append(((try? ownership.recoveryState())?.root, members)) }
+  }
+  guard !live.isEmpty else { return [] }
+  guard case .worktreeRemoval(let project) = checkpoint else {
+    return live.map { "Owned members \($0.members)" }
+  }
+
+  return try base.runtime.permissionRuntime.store.readWithDatabase { database, ledger in
+    let children = try ExecutionRuntimeRecord.all(database).flatMap { record in
+      record.children.values.compactMap { child in child.recovery.map { ($0.root, record) } }
+    }
+    let recordsByRoot = Dictionary(grouping: children, by: { $0.0 })
+    return live.compactMap { root, members in
+      guard let root, let matches = recordsByRoot[root], matches.count == 1 else {
+        return "No unique durable child for root \(String(describing: root)); members \(members)"
+      }
+      let record = matches[0].1
+      if let writer = record.worktreeUse {
+        let scope = writer.admission.projectID == project ? "Removed worktree" : "Other worktree"
+        return "\(scope) \(writer.admission.projectID)/\(writer.admission.generation), "
+          + "owner \(record.ownerID), execution \(record.id); members \(members)"
+      }
+      // Only a positively identified, projectless provider discovery belongs to the
+      // consumer lifetime. Any unresolved scope still blocks the removal join.
+      let provider = Principal.plugin(.package("trae"))
+      guard let audit = record.auditIdentity,
+        let execution = ledger.executions[record.id],
+        let authorization = ledger.authorizations[audit.authorizationID],
+        execution.owner == provider, execution.delegatedTo == nil,
+        execution.authorizationIDs == [authorization.id], authorization.executionID == record.id,
+        authorization.invocation.principal == provider, authorization.mode == .sandbox,
+        authorization.invocation.tool == "provider.discovery",
+        audit.projectID == nil, authorization.invocation.projectID == nil,
+        authorization.sandboxProjectID == nil
+      else {
+        return "No independent discovery scope for owner \(record.ownerID), "
+          + "execution \(record.id); members \(members)"
+      }
+      return nil
+    }
+  }
+}
+
+private func traeCleanup(
+  _ base: FixedHostFixture, lifecycle: GatewayStandaloneGenerations, projects: [String],
+  paths: [URL]
+) async throws {
+  do {
+    for project in projects.reversed() {
+      let result = try await lifecycle.callToolForMCPAsync(
+        name: "git.worktree_remove",
+        arguments: .object(["project_id": .string(project), "force": .bool(true)]),
+        context: .init(session: base.session))
+      try #require(result.objectValue?["isError"] != .bool(true), "\(result)")
+    }
+    for path in paths { try #require(!FileManager.default.fileExists(atPath: path.path)) }
+    try await base.requireNoScratch()
+    let scratch = try FileManager.default.contentsOfDirectory(
+      at: base.database.permissionExecutionRoot, includingPropertiesForKeys: nil)
+    try #require(!scratch.contains { UUID(uuidString: $0.lastPathComponent) != nil })
+  } catch {
+    await lifecycle.shutdown()
+    base.session.end()
+    await base.runtime.shutdown()
+    throw error
+  }
+  await lifecycle.shutdown()
+  base.session.end()
+  await base.runtime.shutdown()
+  let remaining = try await traeRemainingMembers(base, after: .fixtureShutdown)
+  try #require(remaining.isEmpty, "\(TraeJoinCheckpoint.fixtureShutdown): \(remaining)")
+  try FileManager.default.removeItem(at: base.root)
+  try #require(!FileManager.default.fileExists(atPath: base.root.path))
+}

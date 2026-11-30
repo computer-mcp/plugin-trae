@@ -44,10 +44,17 @@ and the adapter checks both before creating or reconnecting a session. A
 different vendor version requires a reviewed update of those constants, verified
 with `scripts/validate_native.py` against the real executable.
 
-`scripts/validate_host.py` accepts only the reviewed Computer MCP host release
-it names. Supporting a newer host requires validating against it and updating
-that check. Fixture protocol, native handshake, exact-package interoperability
-and authenticated model behavior are separate evidence classes.
+`scripts/validate_host.py` validates exact archive extraction with an explicit
+host binary and records the host version and binary SHA-256, archive SHA-256,
+manifest-byte identity and executable mode. It does not enforce a named host
+release or establish reviewed provider authority.
+
+`scripts/validate_host_source.py` separately exercises package/provider authority
+through the deterministic source companion. It requires explicit clean host and
+plugin checkouts at full 40-character SHAs and records the actual pair, input
+hashes and fresh case evidence. Fixture protocol, source-consumer authority,
+native handshake, exact-package extraction and authenticated model behavior
+remain separate evidence classes.
 
 ## Derived Metadata and Drift Checks
 
@@ -79,9 +86,11 @@ The shared workflow checks that setting before writing a Release.
    `release-receipt.json` and `SHA256SUMS`. An untagged dry run reports the
    signed annotated version tag still required for publication.
 3. Run `scripts/validate_native.py` for the native handshake and
-   `scripts/validate_host.py` for isolated host acceptance of that exact
-   archive, using the commands below. Neither check sends a model prompt.
-   Record commands, archive digest, native and host versions, results and limits
+   `scripts/validate_host.py` for extraction validation of that exact archive.
+   Use `scripts/validate_host_source.py` for deterministic package/provider
+   authority acceptance against the explicit clean source pair, using the
+   commands below. These checks send no real model prompt.
+   Record commands, archive digest, source SHAs, native and host versions, results and limits
    in a draft Release's notes, targeting the full candidate commit SHA.
    Distinguish fixture, non-model native, host and authenticated model evidence;
    these package checks do not establish account access, model behavior or
@@ -118,15 +127,18 @@ acceptance record.
 | Version update and check | Edit `computer-mcp-plugin.toml`; `python3 -m unittest discover -s tests -p 'test_*.py'` | Local checkout |
 | Candidate validation and build | `ci.yml`; locally `python3 scripts/build_package.py dist` | CI or local checkout |
 | Native acceptance | `python3 scripts/validate_native.py --executable <trae-cli> --output <new-directory>` | User-installed native executable |
-| Exact archive host acceptance | `python3 scripts/validate_host.py --host <computer-mcp> --archive dist/trae.zip --output <new-directory>` | Reviewed host binary and candidate archive |
+| Exact archive extraction | `python3 scripts/validate_host.py --host <computer-mcp> --archive dist/trae.zip --output <new-directory>` | Reviewed host binary and candidate archive |
+| Source-consumer authority acceptance | `python3 scripts/validate_host_source.py --host-source <absolute-host-checkout> --host-sha <full-host-SHA> --plugin-source <absolute-plugin-checkout> --plugin-sha <full-plugin-SHA> --output <fresh-absolute-directory>` | Clean reviewed source pair and host Swift test toolchain |
 | Acceptance and publication | Manual checks above; dispatch `release.yml`, dry run first | Repository Actions; publication also needs a signing key and release write access |
 | Status and interrupted-run recovery | Inspect CI or `release.yml`; follow [Retry](#retry) | Repository Actions |
 | Cleanup | Delete obsolete local output and evidence directories | Local checkout |
 
-The builder refuses to overwrite a different archive, and both validation
+The builder refuses to overwrite a different archive, and the validation
 scripts require a new output directory. Use ignored `dist/` or `.build/` paths
-for local outputs, and remove them after acceptance unless retained evidence is
-needed. CI sets no per-artifact retention override.
+for native and archive outputs. Choose a fresh absolute source-consumer output
+directory outside both source checkouts and their ancestors. Remove outputs after
+acceptance unless retained evidence is needed. The [CI workflow](../../.github/workflows/ci.yml)
+sets the retention period for registered-consumer evidence.
 
 ### Retry
 

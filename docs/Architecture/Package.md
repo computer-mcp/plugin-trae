@@ -16,14 +16,52 @@ Python's standard library provides these mechanisms without a new dependency
 graph. ACP transport remains private to this adapter rather than introducing
 an SDK or protocol authority in the host.
 
-A supervisor pins each vendor process group until cleanup and returns a
-positive cleanup receipt. Vendor processes receive neither private host
-descriptors nor reserved Computer MCP environment metadata. User-owned vendor
-environment and configuration remain available; this mechanism is process
-ownership, not an operating-system sandbox against deliberately escaped work.
+The installed `acp` contribution negotiates the Host vendor execution channel
+before executable lookup. Its manifest binds the launch signature and adapter
+runtime files by SHA-256. Host resolves the vendor dependency and owns the
+version probe, workload and retirement receipt for each acquisition. The adapter
+owns ACP framing, native correlation and its session and turn records. A direct
+standalone launch supervises its own vendor process group and requires positive
+cleanup confirmation.
 
 The host supplies the working directory and admits risky operations. Every
 retained session/turn acquisition binds its host work-invocation identity;
 continuations retain the original runtime. Native permission selections must
 remain explicit, scoped and transient. The adapter cannot grant persistent
 host trust or approve its own host operation ticket.
+
+
+## Source consumer
+
+`scripts/validate_host_source.py` takes explicit absolute host/plugin source
+paths and their full 40-character commit SHAs. Both checkouts must match and be
+clean, including untracked files. The driver exports isolated Git snapshots into a
+fresh absolute directory outside both source checkouts and their ancestors. It
+inserts the deterministic Swift companion only in the exported host test target.
+It never connects to an App or production control socket and has no archive
+fallback or moving reference.
+
+The driver builds and hashes the archive from the staged plugin commit. The
+companion installs and selects it through the Host plugin store, checks the
+installed inventory against the staged source, reviews its declarations and
+grants the provider separately from two consumer profiles. A separate
+lifecycle generation creates and removes host worktrees; consumer setup preserves
+that generation's stored authority. Explicit interpreter/native fixture bindings
+run only the repository ACP peer. Cases check admission, Skills, native transient
+responses, filesystem effects, persistent container markers, retained continuation,
+cancellation, scoped caller revocation and host-owned writer removal.
+
+Independent scenarios use fresh harnesses. Container persistence, session reuse
+and caller isolation keep shared ownership within their respective cases. Each
+case records its result after teardown, which the test joins even if its task is
+cancelled. The driver requires one fresh record per expected case and verifies
+cleanup before it writes the aggregate result. It records the actual source pair
+and input hashes, bounds command duration and output, and owns its subprocess
+group. It removes exported sources and build output while preserving the tested
+archive, per-case evidence, logs and a receipt. Failed fixture runs retain
+cleanup uncertainty explicitly.
+The Swift consumer still needs compilation and execution against a reviewed clean
+host/plugin pair; formatting and Python driver tests alone establish neither.
+
+The packaged `validate_host.py` driver separately owns archive extraction evidence. Archive extraction cannot prove
+package-principal declaration review, provider grants or container authority.
