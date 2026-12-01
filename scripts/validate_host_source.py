@@ -21,12 +21,6 @@ import time
 FIXTURE = "TraeSourceIntegrationTests.swift"
 SELECTOR = "TraeSourceIntegrationTests"
 HOST_TEST_TARGET = "ComputerMCPMacOSTests"
-HOST_FIXTURE_SOURCES = (
-    "BuiltinToolCatalogSnapshotTests.swift",  # CatalogDiscoveryStub
-    "GatewayFixedHostOperationTests.swift",  # FixedHostFixture
-    "GatewayManagedHostFixture.swift",
-    "PermissionTestFixtures.swift",
-)
 CASE_CLEANUP = {
     "declarations": "not-required",
     "caller-without-project": "confirmed",
@@ -196,29 +190,10 @@ def export_source(root, sha, destination, environment, output):
 
 def stage_consumer(host, plugin):
     test_directory = host / "Tests" / HOST_TEST_TARGET
-    if not all((test_directory / name).is_file() for name in HOST_FIXTURE_SOURCES):
-        raise ValueError("Host does not provide the required macOS test fixtures")
+    if not test_directory.is_dir():
+        raise ValueError("Host does not provide the required macOS test target")
     with (test_directory / FIXTURE).open("xb") as destination:
         destination.write((plugin / INPUTS[1]).read_bytes())
-
-    sources = (*HOST_FIXTURE_SOURCES, FIXTURE)
-    unused = sorted(path.name for path in test_directory.glob("*.swift")
-                    if path.name not in sources)
-    # SwiftPM filters test execution after building the whole test product.
-    # Scope the manifest in the export while retaining the Host's target settings and pins.
-    with (host / "Package.swift").open("a", encoding="utf-8") as manifest:
-        manifest.write(f"""
-let traeTest = package.targets.first {{ $0.name == "{HOST_TEST_TARGET}" }}!
-precondition(traeTest.type == .test)
-traeTest.sources = {json.dumps(sources)}
-traeTest.exclude += {json.dumps(unused)}
-traeTest.dependencies.append("computer-mcp-execution-bootstrap")
-package.products.removeAll {{ $0.name == "ComputerMCPApp" }}
-package.targets.removeAll {{
-  ($0.type == .test && $0 !== traeTest)
-    || $0.name == "ComputerMCPApp" || $0.name == "ComputerMCPExecutionProbe"
-}}
-""")
 
 
 def collect_evidence(directory, run_id):
@@ -296,9 +271,10 @@ def run(args):
         environment["COMPUTER_MCP_TRAE_ARCHIVE"] = str(archive)
         environment["COMPUTER_MCP_TRAE_ARCHIVE_SHA256"] = result["archive_sha256"]
         run_process(
-            ["/usr/bin/swift", "test", "--build-system", "native", "--scratch-path",
+            ["/usr/bin/swift", "test", "--build-system", "swiftbuild", "--scratch-path",
              str(output / "build"), "--only-use-versions-from-resolved-file",
-             "--disable-index-store", "--disable-xctest", "--parallel", "--filter", SELECTOR],
+             "--disable-index-store", "--test-product", HOST_TEST_TARGET,
+             "--disable-xctest", "--parallel", "--filter", SELECTOR],
             host, environment, output / "swift-test.log", args.timeout)
         observed = collect_evidence(case_evidence, run_id)
         if digest(archive) != result["archive_sha256"]:

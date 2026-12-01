@@ -44,8 +44,6 @@ class DriverTests(unittest.TestCase):
             (destination / "Package.swift").write_text("// original Host manifest\n")
             directory = destination / "Tests" / DRIVER.HOST_TEST_TARGET
             directory.mkdir(parents=True)
-            for name in (*DRIVER.HOST_FIXTURE_SOURCES, "UnrelatedTests.swift"):
-                (directory / name).touch()
         else:
             for name in DRIVER.INPUTS:
                 target = destination / name
@@ -57,20 +55,16 @@ class DriverTests(unittest.TestCase):
         self.assertIn("--scratch-path", command)
         self.assertIn("--parallel", command)
         self.assertIn("--only-use-versions-from-resolved-file", command)
+        self.assertEqual(command[command.index("--test-product") + 1], DRIVER.HOST_TEST_TARGET)
         self.assertEqual(command[-1], DRIVER.SELECTOR)
         self.assertNotIn("COMPUTER_MCP_TEST_GATEWAY_EXECUTABLE", environment)
         archive = Path(environment["COMPUTER_MCP_TRAE_ARCHIVE"])
         self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(),
                          environment["COMPUTER_MCP_TRAE_ARCHIVE_SHA256"])
         self.assertNotEqual(cwd, self.host)
-        self.assertTrue((cwd / "Tests" / DRIVER.HOST_TEST_TARGET / DRIVER.FIXTURE).is_file())
-        manifest = (cwd / "Package.swift").read_text()
-        self.assertTrue(manifest.startswith("// original Host manifest\n"))
-        self.assertIn(
-            "traeTest.sources = " + json.dumps((*DRIVER.HOST_FIXTURE_SOURCES, DRIVER.FIXTURE)),
-            manifest)
-        self.assertIn('traeTest.exclude += ["UnrelatedTests.swift"]', manifest)
-        self.assertIn('traeTest.dependencies.append("computer-mcp-execution-bootstrap")', manifest)
+        fixture = cwd / "Tests" / DRIVER.HOST_TEST_TARGET / DRIVER.FIXTURE
+        self.assertEqual(fixture.read_bytes(), (self.plugin / DRIVER.INPUTS[1]).read_bytes())
+        self.assertEqual((cwd / "Package.swift").read_text(), "// original Host manifest\n")
         directory = Path(environment["COMPUTER_MCP_TRAE_CASE_EVIDENCE"])
         run_id = environment["COMPUTER_MCP_TRAE_RUN_ID"]
         for case, cleanup in DRIVER.CASE_CLEANUP.items():

@@ -54,10 +54,10 @@ in its shebang, so the Host can inspect it with its isolated PATH.
 `scripts/validate_host_source.py` takes explicit absolute host/plugin source
 paths and their full 40-character commit SHAs. Both checkouts must match and be
 clean, including untracked files. The driver exports isolated Git snapshots into a
-fresh absolute directory outside both source checkouts and their ancestors. In
-the Host export it scopes the SwiftPM test product to the companion and its
-Host fixtures and builds the native worker and execution bootstrap from that
-export. SwiftPM uses the dependency versions pinned by the Host.
+fresh absolute directory outside both source checkouts and their ancestors.
+The driver adds the companion to the exported Host's macOS test target. SwiftPM
+builds the Host-declared `ComputerMCPMacOSTests` product with its pinned
+dependencies and runs the TRAE companion.
 It never connects to an App or production control socket and has no archive
 fallback or moving reference.
 
