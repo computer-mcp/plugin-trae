@@ -84,7 +84,9 @@ launch `PATH`. `--help` and `--version` neither start the native CLI nor authent
 
 See the [interface contract](docs/Reference/Interface.md), the
 [package architecture](docs/Architecture/Package.md) and the
-[release process](docs/Reference/Release.md). To validate a checkout:
+[release process](docs/Reference/Release.md). To validate a checkout on macOS,
+provision the pinned Host fixture and set `COMPUTER_MCP_TEST_HOST` as described
+in the [contributor guide](CONTRIBUTING.md):
 
 ```sh
 sh scripts/test_plugin.sh dist

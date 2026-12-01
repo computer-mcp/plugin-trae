@@ -41,16 +41,13 @@ managed invocation, cancellation and retirement. The exact-pair source consumer
 checks the real Host's package installation, authority, worktree containment and
 scoped writer revocation against the pinned source.
 
-The common Host smoke is pending Host-side integration. Its minimal TRAE
-scenario uses package `trae`, contribution `acp` and tool
-`trae.session.list` with `{}`. Expect structured result `{"sessions":[]}` with
-a successful tool response in a fresh runtime. Bind `python-runtime` to an
-absolute Python 3.13+ interpreter and `trae-cli` to the executable
-`tests/Fixtures/acp.py`. Stage the fixture where the Host can bind it, with
-`python3` on its clean launch PATH or with the bound interpreter as its
-shebang. Use the existing exact-pair fixture grants for this call: caller
-Plugin use and Project read, provider Project write in the selected project.
-The installed declaration sets the inspection tool's requirement to read.
+On macOS, the standard gate passes the same archive to the common Host smoke
+runner provisioned at the pinned Host revision. The [smoke case](../../tests/Fixtures/host-smoke.json)
+calls `trae.session.list` on the installed `acp` contribution and checks the
+gateway response for an empty session list. The local adapter test consumes the
+same expected tool result. The gate binds `python-runtime` to the active
+interpreter and `trae-cli` to a staged copy of the ACP peer with that interpreter
+in its shebang, so the Host can inspect it with its isolated PATH.
 
 ## Source consumer
 

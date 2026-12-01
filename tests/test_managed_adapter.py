@@ -13,7 +13,7 @@ import threading
 import time
 import uuid
 
-from support import Client, PackagedAdapterTestCase, PEER
+from support import Client, PackagedAdapterTestCase, PEER, ROOT
 
 CAPABILITY = 'io.github.computer-mcp/vendor-execution-v1'
 
@@ -407,6 +407,12 @@ class ManagedTraeTests(PackagedAdapterTestCase):
         self.assertFalse((self.directory / 'native-process.json').exists())
         client, host = self.managed()
         self.assertEqual(client.initialized['capabilities']['experimental'], {CAPABILITY: True})
-        self.assertEqual(self.value(client, 'session.list'), {'sessions': []})
+        fixture = json.loads((ROOT / 'tests/Fixtures/host-smoke.json').read_text())
+        call = fixture['call']
+        self.assertEqual(call['component'], self.manifest['mcp'][0]['id'])
+        response = client.call(call['tool'], call['arguments'])['result']
+        expected = fixture['expected']['structuredContent']['result']
+        self.assertEqual(response['isError'], expected['isError'])
+        self.assertEqual(response['structuredContent'], expected['structuredContent'])
         self.assertEqual(host.effects, [])
         self.assertFalse((self.directory / 'native-process.json').exists())

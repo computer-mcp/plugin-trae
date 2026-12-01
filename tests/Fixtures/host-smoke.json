@@ -1,0 +1,21 @@
+{
+  "call": {
+    "kind": "mcp",
+    "component": "acp",
+    "tool": "trae.session.list",
+    "arguments": {}
+  },
+  "expected": {
+    "isError": false,
+    "structuredContent": {
+      "result": {
+        "isError": false,
+        "structuredContent": {
+          "result": {
+            "sessions": []
+          }
+        }
+      }
+    }
+  }
+}
