@@ -1,27 +1,73 @@
 """Bounded MCP fixture client. No vendor account or model is used."""
+import io
 import json
 import os
 from pathlib import Path
 import selectors
 import subprocess
 import sys
+import tempfile
 import time
 import tomllib
+import unittest
+import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
-VENDOR = tomllib.loads((ROOT / 'computer-mcp-plugin.toml').read_text())['id']
+sys.path.insert(0, str(ROOT / 'scripts'))
+from build_package import package_bytes
+
+PEER = ROOT / 'tests/Fixtures/acp.py'
+
+
+class PackagedAdapterTestCase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        root = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
+        cls.archive = (Path(os.environ['TRAE_TEST_ARCHIVE']).read_bytes()
+                       if 'TRAE_TEST_ARCHIVE' in os.environ else package_bytes(ROOT)[0])
+        cls.package_root = root / 'package'
+        with zipfile.ZipFile(io.BytesIO(cls.archive)) as archive:
+            archive.extractall(cls.package_root)
+            for entry in archive.infolist():
+                (cls.package_root / entry.filename).chmod((entry.external_attr >> 16) & 0o777)
+        cls.manifest = tomllib.loads((cls.package_root / 'computer-mcp-plugin.toml').read_text())
+        cls.adapter = cls.package_root / cls.manifest['mcp'][0]['executable']['path']
+        dependencies = root / 'dependencies'
+        dependencies.mkdir()
+        (dependencies / 'python3').symlink_to(sys.executable)
+        (dependencies / 'traecli').symlink_to(PEER)
+        cls.path = f'{dependencies}:/usr/bin:/bin'
+
+    def environment(self, directory, **variables):
+        return {'PATH': self.path, 'HOME': str(directory), 'PYTHONDONTWRITEBYTECODE': '1',
+                **variables}
+
+    def start_client(self, directory, environment=None, command=None, *, pass_fds=()):
+        client = Client(directory, self.environment(directory, **(environment or {})),
+                        command or [str(self.adapter)], pass_fds=pass_fds)
+        self.addCleanup(client.close)
+        return client
+
 
 class Client:
-    def __init__(self, directory, environment=None, command=None, *, pass_fds=()):
-        env = dict(os.environ) if command is None else {}
-        env.update(environment or {})
-        env['TRAE_CLI_EXECUTABLE'] = str(ROOT/'tests/Fixtures/acp.py')
-        self.process = subprocess.Popen(command or [sys.executable,str(ROOT/f'bin/{VENDOR}-mcp-adapter')],cwd=directory,env=env,pass_fds=pass_fds,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+    def __init__(self, directory, environment, command, *, pass_fds=()):
+        self.process = subprocess.Popen(
+            command, cwd=directory, env=environment, pass_fds=pass_fds,
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.buffer = bytearray()
         self.serial = 1
         self.saved = {}
-        self.request('initialize',{'protocolVersion':'2025-06-18','capabilities':{},'clientInfo':{'name':'fixture','version':'1'}})
-        self.send({'jsonrpc':'2.0','method':'notifications/initialized'})
+        try:
+            response = self.request('initialize', {
+                'protocolVersion': '2025-06-18',
+                'capabilities': {},
+                'clientInfo': {'name': 'fixture', 'version': '1'},
+            })
+            self.initialized = response['result']
+            self.send({'jsonrpc': '2.0', 'method': 'notifications/initialized'})
+        except BaseException:
+            self.close()
+            raise
     def send(self, value):
         self.process.stdin.write(json.dumps(value).encode()+b'\n');self.process.stdin.flush()
     def receive(self, timeout=10):

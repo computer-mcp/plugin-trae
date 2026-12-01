@@ -3,7 +3,9 @@
 Release status: [CI](https://github.com/computer-mcp/plugin-trae/blob/master/.github/workflows/ci.yml)
 builds candidate archives on pull requests, `master` pushes and manual runs.
 [`release.yml`](https://github.com/computer-mcp/plugin-trae/blob/master/.github/workflows/release.yml)
-implements dry runs and publication; native and host acceptance are manual.
+implements dry runs and publication. It first runs the exact-pair Host interop
+gate for the release source. Native handshake and standalone archive extraction
+are manual acceptance checks.
 
 The organization [VERSIONING](https://github.com/computer-mcp/.github/blob/master/VERSIONING.md)
 owns version rules, including tags, version choice and the changelog. This
@@ -80,16 +82,16 @@ The shared workflow checks that setting before writing a Release.
    `trae.zip` and `package-receipt.json`; the release caller selects exactly
    `trae-plugin-<full-commit-sha>-3.13`.
 2. Dispatch `release.yml` with that commit as `ref` and `publish: false` (the
-   default). It rebuilds with `python3 scripts/build_package.py` and requires
+   default). The release build must match the commit verified by Host interop.
+   The workflow rebuilds with `python3 scripts/build_package.py` and requires
    byte-identical archives. Inspect the `plugin-release-<run-id>-<attempt>`
    Actions artifact: `assets/` contains the verified `trae.zip`,
    `release-receipt.json` and `SHA256SUMS`. An untagged dry run reports the
    signed annotated version tag still required for publication.
 3. Run `scripts/validate_native.py` for the native handshake and
    `scripts/validate_host.py` for extraction validation of that exact archive.
-   Use `scripts/validate_host_source.py` for deterministic package/provider
-   authority acceptance against the explicit clean source pair, using the
-   commands below. These checks send no real model prompt.
+   Preserve the exact-pair interop receipt from the release run for package and
+   provider authority acceptance. These checks send no model prompt.
    Record commands, archive digest, source SHAs, native and host versions, results and limits
    in a draft Release's notes, targeting the full candidate commit SHA.
    Distinguish fixture, non-model native, host and authenticated model evidence;
@@ -124,8 +126,8 @@ acceptance record.
 
 | Operation | Existing command or explicit manual procedure | Required access |
 | --- | --- | --- |
-| Version update and check | Edit `computer-mcp-plugin.toml`; `python3 -m unittest discover -s tests -p 'test_*.py'` | Local checkout |
-| Candidate validation and build | `ci.yml`; locally `python3 scripts/build_package.py dist` | CI or local checkout |
+| Version update and check | Edit `computer-mcp-plugin.toml`; `sh scripts/test_plugin.sh "$(mktemp -d)"` | Local checkout |
+| Candidate validation and build | `ci.yml`; locally `sh scripts/test_plugin.sh dist` | CI or local checkout |
 | Native acceptance | `python3 scripts/validate_native.py --executable <trae-cli> --output <new-directory>` | User-installed native executable |
 | Exact archive extraction | `python3 scripts/validate_host.py --host <computer-mcp> --archive dist/trae.zip --output <new-directory>` | Reviewed host binary and candidate archive |
 | Source-consumer authority acceptance | `python3 scripts/validate_host_source.py --host-source <absolute-host-checkout> --host-sha <full-host-SHA> --plugin-source <absolute-plugin-checkout> --plugin-sha <full-plugin-SHA> --output <fresh-absolute-directory>` | Clean reviewed source pair and host Swift test toolchain |
@@ -137,7 +139,7 @@ The builder refuses to overwrite a different archive, and the validation
 scripts require a new output directory. Use ignored `dist/` or `.build/` paths
 for native and archive outputs. Choose a fresh absolute source-consumer output
 directory outside both source checkouts and their ancestors. Remove outputs after
-acceptance unless retained evidence is needed. The [CI workflow](../../.github/workflows/ci.yml)
+acceptance unless retained evidence is needed. The [interop workflow](../../.github/workflows/interop.yml)
 sets the retention period for registered-consumer evidence.
 
 ### Retry

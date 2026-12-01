@@ -87,8 +87,7 @@ See the [interface contract](docs/Reference/Interface.md), the
 [release process](docs/Reference/Release.md). To validate a checkout:
 
 ```sh
-python3 -m unittest discover -s tests -p 'test_*.py'
-python3 scripts/build_package.py dist
+sh scripts/test_plugin.sh dist
 python3 scripts/validate_native.py --executable /absolute/path/to/traecli --output "$(mktemp -d)/native-check"
 python3 scripts/validate_host.py --host /absolute/path/to/computer-mcp --archive dist/trae.zip --output "$(mktemp -d)/host-check"
 ```

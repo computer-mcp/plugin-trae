@@ -12,7 +12,14 @@ on:
         default: false
 permissions: {}
 jobs:
+  interop:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/interop.yml
+    with:
+      ref: ${{ inputs.ref }}
   release:
+    needs: interop
     permissions:
       contents: write
       actions: read
@@ -20,5 +27,7 @@ jobs:
     with:
       ref: ${{ inputs.ref }}
       publish: ${{ inputs.publish }}
-      build: python3 scripts/build_package.py
+      build: >-
+        test "$(git rev-parse HEAD)" = '${{ needs.interop.outputs.commit }}'
+        && python3 scripts/build_package.py
       ci_artifact: trae-plugin-${commit}-3.13

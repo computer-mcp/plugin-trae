@@ -18,8 +18,6 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ['3.13', '3.14']
-    env:
-      PYTHONDONTWRITEBYTECODE: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -27,15 +25,13 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
         with:
           python-version: ${{ matrix.python-version }}
-      - run: |
-          python3 -m unittest discover -s tests -p 'test_*.py'
-          python3 scripts/build_package.py dist > package-receipt.json
+      - run: sh scripts/test_plugin.sh dist
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: trae-plugin-${{ github.sha }}-${{ matrix.python-version }}
           path: |
             dist/trae.zip
-            package-receipt.json
+            dist/package-receipt.json
           if-no-files-found: error
   unsupported-runtime:
     runs-on: macos-latest
@@ -53,54 +49,9 @@ jobs:
       - run: python3 tests/check_runtime_rejection.py
   runtime:
     uses: computer-mcp/github-workflows/.github/workflows/plugin-runtime.yml@fd25fcface41732fda099017c6945912366fc7c1
-  host-consumer:
-    runs-on: macos-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
-        with:
-          python-version: '3.13'
-      - name: Verify the registered consumer against pinned Host source
-        shell: bash
-        env:
-          GIT_TERMINAL_PROMPT: '0'
-          GIT_ASKPASS: /usr/bin/false
-          GIT_CONFIG_GLOBAL: /dev/null
-          GIT_CONFIG_NOSYSTEM: '1'
-          GIT_ALLOW_PROTOCOL: file:https
-        run: |
-          host_sha=$(cat .github/computer-mcp-host.sha)
-          [[ "$host_sha" =~ ^[0-9a-f]{40}$ && "$host_sha" != 0000000000000000000000000000000000000000 ]]
-          plugin_sha=$(git rev-parse HEAD)
-          host_source="$RUNNER_TEMP/computer-mcp-host"
-          git init "$host_source"
-          git -C "$host_source" -c credential.helper= fetch --no-tags --depth=1 \
-            https://github.com/computer-mcp/computer-mcp.git "$host_sha"
-          git -C "$host_source" checkout --detach "$host_sha"
-          python3 -B scripts/validate_host_source.py \
-            --host-source "$host_source" --host-sha "$host_sha" \
-            --plugin-source "$PWD" --plugin-sha "$plugin_sha" \
-            --output "$RUNNER_TEMP/host-consumer" --timeout 1200
-      - name: Retain registered consumer evidence
-        if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        with:
-          name: trae-host-consumer-${{ github.sha }}
-          path: |
-            ${{ runner.temp }}/host-consumer/receipt.json
-            ${{ runner.temp }}/host-consumer/cases.json
-            ${{ runner.temp }}/host-consumer/case-evidence/*.json
-            ${{ runner.temp }}/host-consumer/*-export.log
-            ${{ runner.temp }}/host-consumer/package.log
-            ${{ runner.temp }}/host-consumer/swift-test.log
-          if-no-files-found: ignore
-          retention-days: 14
   validate:
     if: always()
-    needs: [package, unsupported-runtime, runtime, host-consumer]
+    needs: [package, unsupported-runtime, runtime]
     uses: computer-mcp/github-workflows/.github/workflows/result.yml@fd25fcface41732fda099017c6945912366fc7c1
     with:
       needs-json: ${{ toJSON(needs) }}

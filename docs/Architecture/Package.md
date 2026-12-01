@@ -31,6 +31,27 @@ remain explicit, scoped and transient. The adapter cannot grant persistent
 host trust or approve its own host operation ticket.
 
 
+## Validation boundaries
+
+The standard plugin suite builds the archive, launches its MCP contribution
+with explicit dependency bindings, and checks its catalog, declarations and
+adapter behavior. The ACP peer drives native startup, streaming, errors and
+permission responses. A Host carrier double exercises the adapter's side of
+managed invocation, cancellation and retirement. The exact-pair source consumer
+checks the real Host's package installation, authority, worktree containment and
+scoped writer revocation against the pinned source.
+
+The common Host smoke is pending Host-side integration. Its minimal TRAE
+scenario uses package `trae`, contribution `acp` and tool
+`trae.session.list` with `{}`. Expect structured result `{"sessions":[]}` with
+a successful tool response in a fresh runtime. Bind `python-runtime` to an
+absolute Python 3.13+ interpreter and `trae-cli` to the executable
+`tests/Fixtures/acp.py`. Stage the fixture where the Host can bind it, with
+`python3` on its clean launch PATH or with the bound interpreter as its
+shebang. Use the existing exact-pair fixture grants for this call: caller
+Plugin use and Project read, provider Project write in the selected project.
+The installed declaration sets the inspection tool's requirement to read.
+
 ## Source consumer
 
 `scripts/validate_host_source.py` takes explicit absolute host/plugin source
