@@ -11,7 +11,8 @@ import Testing
 @testable import ComputerMCPGateway
 @testable import ComputerMCPPlugins
 
-@Suite(.nativeIntegration, .serialized, .timeLimit(.minutes(8)))
+// Each case owns a separate fixture. The Host trait bounds simultaneous native work.
+@Suite(.nativeIntegration, .timeLimit(.minutes(8)))
 struct TraeSourceIntegrationTests {
   @Test func declarations() async throws {
     try requireTraeBoundaryOracle()
