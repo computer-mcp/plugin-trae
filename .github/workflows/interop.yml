@@ -12,6 +12,7 @@ on:
       - 'docs/Reference/Interface.md'
       - 'scripts/build_package.py'
       - 'scripts/validate_host_source.py'
+      - 'scripts/test-interop.sh'
       - 'tests/Fixtures/**'
   push:
     branches: [master]
@@ -73,10 +74,7 @@ jobs:
           git -C "$host_source" -c credential.helper= fetch --no-tags --depth=1 \
             https://github.com/computer-mcp/computer-mcp.git "$host_sha"
           git -C "$host_source" checkout --detach "$host_sha"
-          python3 -B scripts/validate_host_source.py \
-            --host-source "$host_source" --host-sha "$host_sha" \
-            --plugin-source "$PWD" --plugin-sha "$plugin_sha" \
-            --output "$RUNNER_TEMP/host-consumer" --timeout 1200
+          sh "scripts/test-interop.sh" "$host_source" "$host_sha" "$RUNNER_TEMP/host-consumer"
           echo "commit=$plugin_sha" >> "$GITHUB_OUTPUT"
       - name: Retain registered consumer evidence
         if: always()
