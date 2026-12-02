@@ -71,8 +71,10 @@ run only the repository ACP peer. Cases check admission, Skills, native transien
 responses, filesystem effects, persistent container markers, retained continuation,
 cancellation, scoped caller revocation and host-owned writer removal.
 
-Independent scenarios use fresh harnesses and run concurrently under the Host's
-native integration capacity limit. Container persistence, session reuse
+Independent scenarios use fresh harnesses and run one at a time. The fixture
+schedules gateway calls using the Host execution-task primitive so synchronous
+worktree checks leave the cooperative executor available. Serial cases bound
+the number of nested Host worktree-removal waits. Container persistence, session reuse
 and caller isolation keep shared ownership within their respective cases. Each
 case records its result after teardown, which the test joins even if its task is
 cancelled. The driver requires one fresh record per expected case and verifies

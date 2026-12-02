@@ -12,8 +12,9 @@ import Testing
 @testable import ComputerMCPPlugins
 @testable import ComputerMCPProcess
 
-// Each case owns a separate fixture. The Host trait bounds simultaneous native work.
-@Suite(.nativeIntegration, .timeLimit(.minutes(8)))
+// Worktree removal uses a synchronous bridge into the cooperative pool.
+// Run one fixture at a time so nested Git waits cannot occupy every worker.
+@Suite(.nativeIntegration, .serialized, .timeLimit(.minutes(8)))
 struct TraeSourceIntegrationTests {
   @Test func declarations() async throws {
     try requireTraeBoundaryOracle()
