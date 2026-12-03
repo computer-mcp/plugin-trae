@@ -72,8 +72,10 @@ the adapter tests passing.
 
 ## Candidate, Acceptance and Publication
 
-Publication depends on the repository's GitHub release immutability setting.
-The shared workflow checks that setting before writing a Release.
+The release workflow verifies the package against the tagged source and accepted
+CI artifact. After the workflow finishes, maintainers can replace release
+attachments under this repository's [versioning policy](https://github.com/computer-mcp/plugin-trae/blob/master/VERSIONING.md).
+Consumers that pin an archive digest must approve the replacement digest.
 
 ### Dry run and acceptance
 
