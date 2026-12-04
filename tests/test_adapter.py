@@ -5,39 +5,40 @@ import time
 import unittest
 import uuid
 
-from support import Client, wait_file, wait_stopped
+from support import PackagedAdapterTestCase, wait_file, wait_stopped
 
 WORK_URI = 'computer-mcp://runtime/work/v1'
 
 
-class AdapterTests(unittest.TestCase):
+class AdapterTests(PackagedAdapterTestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
 
     def client(self, scenario='normal'):
-        client = Client(self.directory.name, {'TRAE_FIXTURE': scenario})
-        self.addCleanup(client.close)
-        return client
+        return self.start_client(self.directory.name, {'TRAE_FIXTURE': scenario})
 
-    def poll(self, client, name, args, predicate, timeout=8):
-        deadline = time.monotonic() + timeout
+    def poll(self, client, name, args, predicate, *, may_fail=False):
+        deadline = time.monotonic() + 8
         while time.monotonic() < deadline:
             result = client.call(name, args)
-            self.assertFalse(result['result']['isError'], result)
+            if not may_fail:
+                self.assertFalse(result['result']['isError'], result)
             value = client.value(result)
             if predicate(value):
                 return value
             time.sleep(.03)
         self.fail('Adapter did not reach expected state')
 
-    def open(self, client, origin=None):
-        reply = client.wait(client.begin('trae.session.open', {}, origin))
+    def open(self, client, origin=None, **args):
+        reply = client.wait(client.begin('trae.session.open', args, origin))
         self.assertFalse(reply['result']['isError'], reply)
         handle = client.value(reply)['session_handle']
         state = self.poll(client, 'trae.session.status', {'session_handle': handle},
                           lambda x: x['state'] == 'ready')
-        self.assertEqual(state['native_session_id'], 'native-session')
+        expected = ('forked-native-session' if args.get('operation') == 'fork'
+                    else args.get('native_session_id', 'native-session'))
+        self.assertEqual(state['native_session_id'], expected)
         return handle
 
     def test_full_session_turn_and_work_lifetime(self):
@@ -48,6 +49,8 @@ class AdapterTests(unittest.TestCase):
         turn = client.value(result)['turn_id']
         done = self.poll(client, 'trae.turn.result', {'turn_id': turn}, lambda x: x['completed'])
         self.assertEqual(done['native']['stopReason'], 'end_turn')
+        command = wait_file(Path(self.directory.name) / 'native-process.json')['argv']
+        self.assertEqual(command[:4], ['--sandbox', 'read-only', '--ask-for-approval', 'on-request'])
         page = client.value(client.call('trae.turn.events', {'turn_id': turn, 'limit': 1}))
         self.assertEqual(page['events'][0]['event']['update']['_meta']['exact_integer'], 9007199254740993)
         closed = client.value(client.call('trae.session.close', {'session_handle': session}, timeout=15))
@@ -65,6 +68,12 @@ class AdapterTests(unittest.TestCase):
         client = self.client()
         tools = {t['name']: t for t in client.request('tools/list')['result']['tools']}
         self.assertEqual(len(tools), 13)
+        readonly = {name for name, tool in tools.items() if tool['annotations']['readOnlyHint']}
+        contribution = self.manifest['mcp'][0]
+        self.assertEqual(set(contribution['tool_requirements']), readonly)
+        signature = self.package_root / contribution['vendor_execution']['signature']
+        self.assertEqual(set(json.loads(signature.read_text())['tools']), tools.keys())
+        self.assertTrue(all('requirements' not in tool for tool in tools.values()))
         self.assertEqual(tools['trae.permissions.respond']['_meta']['io.github.computer-mcp/risk'], 'full-shell')
         self.assertEqual(tools['trae.session.prompt']['_meta']['io.github.computer-mcp/continuation']['selectors'],
                          [{'kind': 'trae.session', 'handles': {'id': '/session_handle'}}])
@@ -81,7 +90,10 @@ class AdapterTests(unittest.TestCase):
                 break
             time.sleep(.03)
         self.assertTrue(result['result']['isError'])
-        self.assertEqual(status['error']['native_code'], -32000)
+        self.assertEqual(status['error'], {
+            'code': 'native_error', 'native_code': -32000, 'message': 'Authentication required',
+        })
+        self.assertIsNone(status['native_session_id'])
         self.assertTrue(status['cleanup_confirmed'])
         self.assertFalse(client.call('trae.session.release', {'session_handle': handle})['result']['isError'])
 
@@ -92,11 +104,19 @@ class AdapterTests(unittest.TestCase):
         requests = self.poll(client, 'trae.permissions.list', {'session_handle': session}, lambda x: bool(x['requests']))
         self.assertFalse((Path(self.directory.name) / 'permission-outcome.json').exists())
         pending = requests['requests'][0]
+        self.assertEqual([option['optionId'] for option in pending['options']], ['once', 'reject'])
         args = {'session_handle': session, 'permission_id': pending['permission_id'], 'option_id': 'always'}
         self.assertTrue(client.call('trae.permissions.respond', args)['result']['isError'])
         args['option_id'] = 'reject'
         self.assertFalse(client.call('trae.permissions.respond', args)['result']['isError'])
         self.poll(client, 'trae.turn.result', {'turn_id': turn}, lambda x: x['completed'])
+        outcome = wait_file(Path(self.directory.name) / 'permission-outcome.json')
+        self.assertEqual(outcome['result'], {'outcome': {'outcome': 'selected', 'optionId': 'reject'}})
+        page = client.value(client.call('trae.turn.events', {'turn_id': turn}))
+        records = [row['event'] for row in page['events']]
+        self.assertEqual(records[0]['tool_call']['title'], 'Fixture file write')
+        self.assertEqual(records[-1]['kind'], 'permission_response')
+        self.assertTrue(records[-1]['response_written'])
         self.assertTrue(client.call('trae.permissions.respond', args)['result']['isError'])
 
     def test_session_close_cancels_native_turn_and_confirms_cleanup(self):
@@ -131,6 +151,72 @@ class AdapterTests(unittest.TestCase):
         self.assertTrue(client.call('trae.turn.result', {'turn_id': 'foreign'})['result']['isError'])
         self.assertEqual(client.value(client.call('trae.session.list'))['sessions'], [])
 
+    def test_existing_session_operations_preserve_native_identity_except_for_fork(self):
+        client = self.client()
+        for operation in ('load', 'resume', 'fork'):
+            with self.subTest(operation=operation):
+                self.open(client, operation=operation, native_session_id='original-native-id')
+
+    def test_startup_failures_are_reported_with_confirmed_cleanup(self):
+        cases = [
+            ('wrong-native-version', {}, 'incompatible_vendor'),
+            ('wrong-version', {}, 'incompatible_vendor'),
+            ('wrong-session', {}, 'invalid_vendor_response'),
+            *[('missing-capabilities', {'operation': operation, 'native_session_id': 'old-session'},
+               'unsupported_capability') for operation in ('load', 'resume', 'fork')],
+        ]
+        for scenario, args, code in cases:
+            with self.subTest(scenario=scenario, args=args):
+                work = self.enterContext(tempfile.TemporaryDirectory())
+                client = self.start_client(work, {'TRAE_FIXTURE': scenario})
+                opened = client.value(client.call('trae.session.open', args))
+                status = self.poll(client, 'trae.session.status', {
+                    'session_handle': opened['session_handle'],
+                }, lambda value: value['completed'], may_fail=True)
+                self.assertEqual(status['state'], 'failed')
+                self.assertEqual(status['error']['code'], code)
+                self.assertTrue(status['cleanup_confirmed'])
+                if scenario == 'wrong-native-version':
+                    self.assertFalse((Path(work) / 'native-process.json').exists())
+                client.close()
+
+    def test_invalid_native_exchange_fails_the_turn_and_retires_the_session(self):
+        cases = [
+            ('wrong-correlation', 'invalid_vendor_response'),
+            ('duplicate-json', 'invalid_vendor_response'),
+            ('oversized', 'frame_too_large'),
+            ('bad-stop', 'invalid_vendor_response'),
+            ('eof', 'connection_closed'),
+            ('permission-early-result', 'invalid_vendor_response'),
+            ('permission-wrong-session', 'invalid_vendor_response'),
+        ]
+        for scenario, code in cases:
+            with self.subTest(scenario=scenario):
+                client = self.client(scenario)
+                session = self.open(client)
+                args = {'session_handle': session}
+                turn = client.value(client.call('trae.session.prompt', {
+                    **args, 'prompt': 'fixture', 'timeout_seconds': 3,
+                }))['turn_id']
+                result = self.poll(client, 'trae.turn.result', {'turn_id': turn},
+                                   lambda value: value['completed'], may_fail=True)
+                self.assertEqual(result['state'], 'failed')
+                self.assertEqual(result['error']['code'], code)
+                status = self.poll(client, 'trae.session.status', args,
+                                   lambda value: value['completed'], may_fail=True)
+                self.assertTrue(status['cleanup_confirmed'])
+                client.close()
+
+    def test_unadvertised_client_method_returns_method_not_found(self):
+        client = self.client('client-method')
+        session = self.open(client)
+        turn = client.value(client.call('trae.session.prompt', {
+            'session_handle': session, 'prompt': 'fixture',
+        }))['turn_id']
+        self.poll(client, 'trae.turn.result', {'turn_id': turn}, lambda value: value['completed'])
+        self.assertEqual(wait_file(Path(self.directory.name) / 'unsupported-outcome.json')
+                         ['error']['code'], -32601)
+
     def test_live_session_cannot_be_released(self):
         client = self.client()
         session = self.open(client)
@@ -156,14 +242,19 @@ class AdapterTests(unittest.TestCase):
         self.assertTrue(refused['result']['isError'])
         self.assertFalse((Path(self.directory.name) / 'permission-outcome.json').exists())
 
-    def test_concurrent_prompt_admission_preserves_first_turn(self):
+    def test_concurrent_prompt_admission_preserves_first_turn_until_deadline(self):
         client = self.client('cancel')
         session = self.open(client)
-        first = client.value(client.call('trae.session.prompt', {'session_handle': session, 'prompt': 'first'}))['turn_id']
+        first = client.value(client.call('trae.session.prompt', {
+            'session_handle': session, 'prompt': 'first', 'timeout_seconds': 2,
+        }))['turn_id']
         refused = client.call('trae.session.prompt', {'session_handle': session, 'prompt': 'second'})
         self.assertEqual(client.value(refused)['error']['code'], 'session_busy')
         self.assertEqual(client.value(client.call('trae.session.status', {'session_handle': session}))['active_turn'], first)
         self.assertTrue(client.call('trae.turn.release', {'turn_id': first})['result']['isError'])
+        expired = self.poll(client, 'trae.turn.result', {'turn_id': first},
+                            lambda value: value['completed'], may_fail=True)
+        self.assertEqual(expired['error']['code'], 'timeout')
 
     def test_completed_turn_retention_evicts_only_old_results(self):
         client = self.client()

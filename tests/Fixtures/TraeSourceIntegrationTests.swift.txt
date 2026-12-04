@@ -10,7 +10,10 @@ import Testing
 @testable import ComputerMCPCore
 @testable import ComputerMCPGateway
 @testable import ComputerMCPPlugins
+@testable import ComputerMCPProcess
 
+// Worktree removal uses a synchronous bridge into the cooperative pool.
+// Run one fixture at a time so nested Git waits cannot occupy every worker.
 @Suite(.nativeIntegration, .serialized, .timeLimit(.minutes(8)))
 struct TraeSourceIntegrationTests {
   @Test func declarations() async throws {
@@ -338,6 +341,23 @@ private struct TraeConsumerInput {
   }
 }
 
+extension GatewayStandaloneGenerations {
+  fileprivate func callFixtureTool(name: String, arguments: JSONValue, context: InvocationContext)
+    async throws -> JSONValue
+  {
+    try Task.checkCancellation()
+    // Provider preparation can synchronously wait for worktree Git on this call path.
+    let task = ExecutionTasks.startThrowing {
+      try await self.callToolForMCPAsync(name: name, arguments: arguments, context: context)
+    }
+    return try await withTaskCancellationHandler {
+      try await task.value
+    } onCancel: {
+      task.cancel()
+    }
+  }
+}
+
 private func runTraeCase(
   _ name: String, caller: PermissionValue? = .write, provider: Bool = true, use: Bool = true,
   skills: Bool = true, checkBoundaries: Bool = false,
@@ -548,7 +568,7 @@ private final class TraeHarness: @unchecked Sendable {
       try await base.initializeRepository()
       for name in checkBoundaries ? ["trae", "sibling"] : ["trae"] {
         let result = try traeResult(
-          try await lifecycle.callToolForMCPAsync(
+          try await lifecycle.callFixtureTool(
             name: "git.worktree_add", arguments: .object(["name": .string(name)]),
             context: .init(session: base.session)))
         projects.append(try #require(result["project_id"]?.stringValue))
@@ -717,14 +737,14 @@ private final class TraeHarness: @unchecked Sendable {
     let isOther = selected === other
     let caller = isOther ? otherConsumer : consumer
     let context = InvocationContext(session: isOther ? otherSession : consumerSession)
-    let catalog = try await caller.callToolForMCPAsync(
+    let catalog = try await caller.callFixtureTool(
       name: "mcp.tools.list", arguments: .object(["server": .string("trae-fixture")]),
       context: context)
     if catalog.objectValue?["isError"] == .bool(true) { return catalog }
     let tools = try #require(
       catalog.objectValue?["structuredContent"]?.objectValue?["result"]?.arrayValue)
     try #require(tools.contains { $0.objectValue?["name"] == .string(tool) }, "\(catalog)")
-    return try await caller.callToolForMCPAsync(
+    return try await caller.callFixtureTool(
       name: "mcp.tools.call",
       arguments: .object([
         "server": .string("trae-fixture"), "tool": .string(tool), "arguments": .object(args),
@@ -758,7 +778,7 @@ private final class TraeHarness: @unchecked Sendable {
     {
       let isOther = gateway === other
       let caller = isOther ? otherConsumer : consumer
-      let status = try? await caller.callToolForMCPAsync(
+      let status = try? await caller.callFixtureTool(
         name: "mcp.servers.status", arguments: .object(["server": .string("trae-fixture")]),
         context: .init(session: isOther ? otherSession : consumerSession))
       print(
@@ -798,7 +818,7 @@ private final class TraeHarness: @unchecked Sendable {
     throw NSError(domain: "TRAE fixture open deadline", code: 1)
   }
   func skill() async throws -> JSONValue {
-    try await consumer.callToolForMCPAsync(
+    try await consumer.callFixtureTool(
       name: "skills.read",
       arguments: .object(["name": .string("trae"), "root_id": .string("trae-guidance")]),
       context: .init(session: consumerSession))
@@ -813,7 +833,7 @@ private final class TraeHarness: @unchecked Sendable {
     try #require(remaining.isEmpty, "\(checkpoint): \(remaining)")
   }
   func removeWorktree() async throws {
-    let response = try await lifecycle.callToolForMCPAsync(
+    let response = try await lifecycle.callFixtureTool(
       name: "git.worktree_remove",
       arguments: .object(["project_id": .string(projects[0]), "force": .bool(true)]),
       context: .init(session: base.session))
@@ -902,7 +922,7 @@ private func traeCleanup(
 ) async throws {
   do {
     for project in projects.reversed() {
-      let result = try await lifecycle.callToolForMCPAsync(
+      let result = try await lifecycle.callFixtureTool(
         name: "git.worktree_remove",
         arguments: .object(["project_id": .string(project), "force": .bool(true)]),
         context: .init(session: base.session))

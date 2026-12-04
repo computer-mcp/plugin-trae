@@ -1,7 +1,6 @@
 """Drive the packaged adapter through a local Host carrier and real fixture ACP pipes."""
 
 import base64
-import io
 import json
 import os
 from pathlib import Path
@@ -12,26 +11,26 @@ import sys
 import tempfile
 import threading
 import time
-import unittest
 import uuid
-import zipfile
 
-from support import Client, ROOT
-from test_package import package
+from support import Client, PackagedAdapterTestCase, PEER, ROOT
 
 CAPABILITY = 'io.github.computer-mcp/vendor-execution-v1'
-PEER = ROOT / 'tests/Fixtures/acp.py'
 
 
 class CarrierFixture:
-    def __init__(self, directory, scenario):
+    def __init__(self, directory, scenario, signature):
         self.directory = directory
         self.scenario = scenario
+        self.signature = signature
         self.server, self.adapter = socket.socketpair()
         self.acquisitions = {}
         self.handles = {}
         self.effects = []
         self.refuse_answer = False
+        self.withhold_retirement = False
+        self.defer_prompt = False
+        self.prompt_queued = threading.Event()
         self.bind_entered = threading.Event()
         self.allow_bind = threading.Event()
         self.allow_bind.set()
@@ -45,7 +44,8 @@ class CarrierFixture:
                 for line in requests:
                     request = json.loads(line)
                     reply = self.respond(request)
-                    self.server.sendall(json.dumps({'id': request['id'], **reply}).encode() + b'\n')
+                    if reply is not None:
+                        self.reply(request['id'], reply)
         except (BrokenPipeError, ConnectionResetError):
             pass
         except Exception as error:
@@ -54,6 +54,9 @@ class CarrierFixture:
             self.server.close()
             for record in self.acquisitions.values():
                 self.retire(record)
+
+    def reply(self, request_id, body):
+        self.server.sendall(json.dumps({'id': request_id, **body}).encode() + b'\n')
 
     def respond(self, request):
         op = request['op']
@@ -80,14 +83,14 @@ class CarrierFixture:
             result = {name: record[name] for name in ('probe', 'workload')}
         elif op == 'probe':
             assert request['child'] == record['probe']
-            probe = subprocess.run([sys.executable, str(PEER), '--version'],
+            probe = subprocess.run([sys.executable, str(PEER), *self.signature['probe']],
                                    capture_output=True, timeout=3, check=True)
-            assert probe.stdout == b'traecli 0.207.1 (public edition)\n'
+            assert probe.stdout.decode() == self.signature['version_stdout']
             record['checked'] = True
         elif op == 'launch':
             assert record['checked'] and record['process'] is None
             record['process'] = subprocess.Popen(
-                [sys.executable, str(PEER), 'acp', 'serve'], cwd=self.directory,
+                [sys.executable, str(PEER), *self.signature['workload']], cwd=self.directory,
                 env={'TRAE_FIXTURE': self.scenario}, stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             record['pid'] = record['process'].pid
@@ -120,6 +123,11 @@ class CarrierFixture:
                 record['tokens'].remove(token)
             if kind == 'prompt':
                 assert call == record['turn']
+                if self.defer_prompt:
+                    self.defer_prompt = False
+                    record['queued_write'] = request['id']
+                    self.prompt_queued.set()
+                    return None
                 record['dispatched'] = True
             if kind == 'cancel':
                 assert call == record['turn'] and record['stopping'] and record['dispatched']
@@ -130,13 +138,16 @@ class CarrierFixture:
         elif op == 'stop':
             assert record['turn'] is not None
             record['stopping'] = True
+            if (request_id := record.pop('queued_write', None)) is not None:
+                self.reply(request_id, {'error': 'vendor_queued_cancelled'})
             result = {'turn': record['turn'], 'dispatched': record.get('dispatched', False), 'sent': False}
         elif op == 'finish' and call != key:
             assert record['turn'] == call and not record['tokens']
             record.update(turn=None, dispatched=False, stopping=False)
         elif op == 'retire':
             self.retire(record)
-            result = dict(retired=True, probe_settled=True, workload_settled=True)
+            result = dict(retired=True, probe_settled=True,
+                          workload_settled=not self.withhold_retirement)
         else:
             assert op in ('ready', 'detach', 'finish'), request
         return {'result': result}
@@ -174,33 +185,27 @@ class CarrierFixture:
             raise self.error
 
 
-class ManagedTraeTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        root = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
-        with zipfile.ZipFile(io.BytesIO(package.package_bytes(ROOT)[0])) as archive:
-            archive.extractall(root)
-        cls.adapter = root / 'bin/trae-mcp-adapter'
-
+class ManagedTraeTests(PackagedAdapterTestCase):
     def setUp(self):
         self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
     def managed(self, scenario='managed'):
-        host = CarrierFixture(self.directory, scenario)
+        declaration = self.manifest['mcp'][0]['vendor_execution']
+        signature = json.loads((self.package_root / declaration['signature']).read_text())
+        host = CarrierFixture(self.directory, scenario, signature)
         self.addCleanup(host.close)
         fd = host.adapter.fileno()
         bootstrap = (
             'import os,sys; fd=int(sys.argv[1]); '
             'os.dup2(fd,3); os.set_inheritable(3,True); '
-            'os.close(fd) if fd!=3 else None; os.execv(sys.executable,[sys.executable,*sys.argv[2:]])'
+            'os.close(fd) if fd!=3 else None; os.execv(sys.argv[2],sys.argv[2:])'
         )
-        client = Client(self.directory, {
+        client = self.start_client(self.directory, {
             'COMPUTER_MCP_HOST_CONTEXT': CAPABILITY, 'COMPUTER_MCP_HOST_FD': '3',
             'TRAE_CLI_EXECUTABLE': '/unavailable/standalone/traecli',
         }, [sys.executable, '-B', '-c', bootstrap, str(fd), str(self.adapter),
             '--host-vendor-execution', '--executable', '/unavailable/standalone/traecli'],
             pass_fds=(fd,))
-        self.addCleanup(client.close)
         host.adapter.close()
         return client, host
 
@@ -315,6 +320,58 @@ class ManagedTraeTests(unittest.TestCase):
                          {'stopReason': 'end_turn'})
         self.assertTrue(self.value(client, 'session.close', {'session_handle': sibling})['cleanup_confirmed'])
 
+    def test_host_pre_dispatch_cancellation_keeps_session_and_sibling_usable(self):
+        client, host = self.managed()
+        first, sibling = self.open(client), self.open(client)
+        host.defer_prompt = True
+        turn = self.start(client, first, 'cancel while queued at Host')
+        self.assertTrue(host.prompt_queued.wait(5))
+        self.call(client, 'turn.cancel', {'turn_id': turn})
+        cancelled = self.result(client, turn)
+        self.assertEqual(cancelled['state'], 'cancelled')
+        self.assertEqual(cancelled['error']['code'], 'cancelled')
+        self.assertIsNone(cancelled['native'])
+        self.assertEqual([row.get('method') for row in host.trace(first)],
+                         ['initialize', 'session/new'])
+        for handle in (first, sibling):
+            self.assertEqual(self.result(client, self.start(client, handle, 'hello'))['native'],
+                             {'stopReason': 'end_turn'})
+            self.assertTrue(self.value(client, 'session.close', {
+                'session_handle': handle,
+            })['cleanup_confirmed'])
+
+    def test_unconfirmed_host_retirement_retains_work_and_occupies_capacity(self):
+        client, host = self.managed()
+        host.withhold_retirement = True
+        work_ids = set()
+        for _ in range(4):
+            handle = self.open(client)
+            turn = self.start(client, handle, 'hello')
+            self.assertEqual(self.result(client, turn)['native'], {'stopReason': 'end_turn'})
+            args = {'session_handle': handle}
+            status = Client.value(self.call(client, 'session.close', args))
+            self.assertFalse(status['cleanup_confirmed'])
+            self.assertEqual(status['cleanup_error']['code'], 'cleanup_unconfirmed')
+            for tool, target, code in (
+                ('session.release', args, 'session_active'),
+                ('turn.release', {'turn_id': turn}, 'cleanup_unconfirmed'),
+            ):
+                refused = self.call(client, tool, target)
+                self.assertTrue(refused['result']['isError'])
+                self.assertEqual(Client.value(refused)['error']['code'], code)
+            work_ids.update((handle, turn))
+        capacity = Client.value(self.call(client, 'session.open'))
+        self.assertEqual(capacity['error']['code'], 'capacity')
+        reply = client.request('resources/read', {'uri': 'computer-mcp://runtime/work/v1'})
+        resources = json.loads(reply['result']['contents'][0]['text'])['resources']
+        self.assertEqual({row['id'] for row in resources}, work_ids)
+        self.assertEqual({row['state'] for row in resources}, {'uncertain'})
+
+        host.withhold_retirement = False
+        self.assertTrue(self.value(client, 'session.close', args)['cleanup_confirmed'])
+        self.assertTrue(self.value(client, 'session.release', args)['released'])
+        self.assertNotIn(self.open(client), work_ids)
+
     def test_open_returns_a_bound_handle_that_can_be_closed_immediately(self):
         client, host = self.managed()
         sibling = self.open(client)
@@ -341,17 +398,21 @@ class ManagedTraeTests(unittest.TestCase):
                          {'stopReason': 'end_turn'})
         self.assertTrue(self.value(client, 'session.close', {'session_handle': sibling})['cleanup_confirmed'])
 
-    def test_packaged_managed_negotiation_is_required_and_standalone_still_runs(self):
+    def test_packaged_managed_discovery_requires_a_host_channel(self):
         missing = subprocess.run(
             [sys.executable, '-B', str(self.adapter), '--host-vendor-execution', '--executable', str(PEER)],
             env={'HOME': str(self.directory)}, capture_output=True, timeout=5)
         self.assertNotEqual(missing.returncode, 0)
         self.assertIn(b'Managed TRAE requires the Host vendor channel', missing.stderr)
         self.assertFalse((self.directory / 'native-process.json').exists())
-        client = Client(self.directory, {'TRAE_FIXTURE': 'normal', 'PATH': os.environ['PATH']},
-                        [sys.executable, '-B', str(self.adapter), '--executable', str(PEER)])
-        self.addCleanup(client.close)
-        session = self.open(client)
-        self.assertEqual(self.result(client, self.start(client, session, 'hello'))['native'],
-                         {'stopReason': 'end_turn'})
-        self.assertTrue(self.value(client, 'session.close', {'session_handle': session})['cleanup_confirmed'])
+        client, host = self.managed()
+        self.assertEqual(client.initialized['capabilities']['experimental'], {CAPABILITY: True})
+        fixture = json.loads((ROOT / 'tests/Fixtures/host-smoke.json').read_text())
+        call = fixture['call']
+        self.assertEqual(call['component'], self.manifest['mcp'][0]['id'])
+        response = client.call(call['tool'], call['arguments'])['result']
+        expected = fixture['expected']['structuredContent']['result']
+        self.assertEqual(response['isError'], expected['isError'])
+        self.assertEqual(response['structuredContent'], expected['structuredContent'])
+        self.assertEqual(host.effects, [])
+        self.assertFalse((self.directory / 'native-process.json').exists())

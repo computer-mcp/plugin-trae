@@ -20,6 +20,7 @@ import time
 
 FIXTURE = "TraeSourceIntegrationTests.swift"
 SELECTOR = "TraeSourceIntegrationTests"
+HOST_TEST_TARGET = "ComputerMCPMacOSTests"
 CASE_CLEANUP = {
     "declarations": "not-required",
     "caller-without-project": "confirmed",
@@ -187,6 +188,14 @@ def export_source(root, sha, destination, environment, output):
         archive.unlink(missing_ok=True)
 
 
+def stage_consumer(host, plugin):
+    test_directory = host / "Tests" / HOST_TEST_TARGET
+    if not test_directory.is_dir():
+        raise ValueError("Host does not provide the required macOS test target")
+    with (test_directory / FIXTURE).open("xb") as destination:
+        destination.write((plugin / INPUTS[1]).read_bytes())
+
+
 def collect_evidence(directory, run_id):
     if directory.is_symlink() or not directory.is_dir():
         raise ValueError("Invalid consumer case evidence directory")
@@ -239,6 +248,8 @@ def run(args):
     for key in list(environment):
         if key.startswith("COMPUTER_MCP_TRAE_"):
             del environment[key]
+    # The Host fixture otherwise accepts a worker outside the fresh SwiftPM build.
+    environment.pop("COMPUTER_MCP_TEST_GATEWAY_EXECUTABLE", None)
     environment.update({
         "COMPUTER_MCP_TRAE_PLUGIN": str(plugin),
         "COMPUTER_MCP_TRAE_CASE_EVIDENCE": str(case_evidence),
@@ -251,11 +262,7 @@ def run(args):
         for name, expected in before.items():
             if digest(plugin / name) != expected:
                 raise ValueError("Exported plugin differs from its source commit")
-        target = host / "Tests/ComputerMCPMacOSTests" / FIXTURE
-        if not target.parent.is_dir():
-            raise ValueError("Host does not provide the required macOS test target")
-        with target.open("xb") as destination:
-            destination.write((plugin / INPUTS[1]).read_bytes())
+        stage_consumer(host, plugin)
         packages = output / "packages"
         run_process([sys.executable, "-B", str(plugin / "scripts/build_package.py"), str(packages)],
                     plugin, environment, output / "package.log", 30)
@@ -264,8 +271,10 @@ def run(args):
         environment["COMPUTER_MCP_TRAE_ARCHIVE"] = str(archive)
         environment["COMPUTER_MCP_TRAE_ARCHIVE_SHA256"] = result["archive_sha256"]
         run_process(
-            ["/usr/bin/swift", "test", "--build-system", "native", "--scratch-path",
-             str(output / "build"), "--no-parallel", "--filter", SELECTOR],
+            ["/usr/bin/swift", "test", "--build-system", "swiftbuild", "--scratch-path",
+             str(output / "build"), "--only-use-versions-from-resolved-file",
+             "--disable-index-store", "--test-product", HOST_TEST_TARGET,
+             "--disable-xctest", "--parallel", "--filter", SELECTOR],
             host, environment, output / "swift-test.log", args.timeout)
         observed = collect_evidence(case_evidence, run_id)
         if digest(archive) != result["archive_sha256"]:

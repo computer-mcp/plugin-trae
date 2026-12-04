@@ -31,13 +31,33 @@ remain explicit, scoped and transient. The adapter cannot grant persistent
 host trust or approve its own host operation ticket.
 
 
+## Validation boundaries
+
+The standard plugin suite builds the archive, launches its MCP contribution
+with explicit dependency bindings, and checks its catalog, declarations and
+adapter behavior. The ACP peer drives native startup, streaming, errors and
+permission responses. A Host carrier double exercises the adapter's side of
+managed invocation, cancellation and retirement. The exact-pair source consumer
+checks the real Host's package installation, authority, worktree containment and
+scoped writer revocation against the pinned source.
+
+On macOS, the standard gate passes the same archive to the common Host smoke
+runner provisioned at the pinned Host revision. The [smoke case](../../tests/Fixtures/host-smoke.json)
+calls `trae.session.list` on the installed `acp` contribution and checks the
+gateway response for an empty session list. The local adapter test consumes the
+same expected tool result. The gate binds `python-runtime` to the active
+interpreter and `trae-cli` to a staged copy of the ACP peer with that interpreter
+in its shebang, so the Host can inspect it with its isolated PATH.
+
 ## Source consumer
 
 `scripts/validate_host_source.py` takes explicit absolute host/plugin source
 paths and their full 40-character commit SHAs. Both checkouts must match and be
 clean, including untracked files. The driver exports isolated Git snapshots into a
-fresh absolute directory outside both source checkouts and their ancestors. It
-inserts the deterministic Swift companion only in the exported host test target.
+fresh absolute directory outside both source checkouts and their ancestors.
+The driver adds the companion to the exported Host's macOS test target. SwiftPM
+builds the Host-declared `ComputerMCPMacOSTests` product with its pinned
+dependencies and runs the TRAE companion.
 It never connects to an App or production control socket and has no archive
 fallback or moving reference.
 
@@ -51,7 +71,10 @@ run only the repository ACP peer. Cases check admission, Skills, native transien
 responses, filesystem effects, persistent container markers, retained continuation,
 cancellation, scoped caller revocation and host-owned writer removal.
 
-Independent scenarios use fresh harnesses. Container persistence, session reuse
+Independent scenarios use fresh harnesses and run one at a time. The fixture
+schedules gateway calls using the Host execution-task primitive so synchronous
+worktree checks leave the cooperative executor available. Serial cases bound
+the number of nested Host worktree-removal waits. Container persistence, session reuse
 and caller isolation keep shared ownership within their respective cases. Each
 case records its result after teardown, which the test joins even if its task is
 cancelled. The driver requires one fresh record per expected case and verifies
@@ -60,8 +83,7 @@ and input hashes, bounds command duration and output, and owns its subprocess
 group. It removes exported sources and build output while preserving the tested
 archive, per-case evidence, logs and a receipt. Failed fixture runs retain
 cleanup uncertainty explicitly.
-The Swift consumer still needs compilation and execution against a reviewed clean
-host/plugin pair; formatting and Python driver tests alone establish neither.
+Source acceptance requires execution against the exact clean Host and plugin commits.
 
 The packaged `validate_host.py` driver separately owns archive extraction evidence. Archive extraction cannot prove
 package-principal declaration review, provider grants or container authority.

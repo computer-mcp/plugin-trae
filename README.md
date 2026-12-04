@@ -84,11 +84,12 @@ launch `PATH`. `--help` and `--version` neither start the native CLI nor authent
 
 See the [interface contract](docs/Reference/Interface.md), the
 [package architecture](docs/Architecture/Package.md) and the
-[release process](docs/Reference/Release.md). To validate a checkout:
+[release process](docs/Reference/Release.md). To validate a checkout on macOS,
+provision the pinned Host fixture and set `COMPUTER_MCP_TEST_HOST` as described
+in the [contributor guide](CONTRIBUTING.md):
 
 ```sh
-python3 -m unittest discover -s tests -p 'test_*.py'
-python3 scripts/build_package.py dist
+sh scripts/test_plugin.sh dist
 python3 scripts/validate_native.py --executable /absolute/path/to/traecli --output "$(mktemp -d)/native-check"
 python3 scripts/validate_host.py --host /absolute/path/to/computer-mcp --archive dist/trae.zip --output "$(mktemp -d)/host-check"
 ```

@@ -41,7 +41,9 @@ class DriverTests(unittest.TestCase):
     def export(self, root, sha, destination, environment, output):
         destination.mkdir()
         if root == self.host:
-            (destination / "Tests/ComputerMCPMacOSTests").mkdir(parents=True)
+            (destination / "Package.swift").write_text("// original Host manifest\n")
+            directory = destination / "Tests" / DRIVER.HOST_TEST_TARGET
+            directory.mkdir(parents=True)
         else:
             for name in DRIVER.INPUTS:
                 target = destination / name
@@ -51,12 +53,18 @@ class DriverTests(unittest.TestCase):
     def execute(self, command, cwd, environment, log, timeout):
         self.assertEqual(command[0], "/usr/bin/swift")
         self.assertIn("--scratch-path", command)
+        self.assertIn("--parallel", command)
+        self.assertIn("--only-use-versions-from-resolved-file", command)
+        self.assertEqual(command[command.index("--test-product") + 1], DRIVER.HOST_TEST_TARGET)
         self.assertEqual(command[-1], DRIVER.SELECTOR)
+        self.assertNotIn("COMPUTER_MCP_TEST_GATEWAY_EXECUTABLE", environment)
         archive = Path(environment["COMPUTER_MCP_TRAE_ARCHIVE"])
         self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(),
                          environment["COMPUTER_MCP_TRAE_ARCHIVE_SHA256"])
         self.assertNotEqual(cwd, self.host)
-        self.assertTrue((cwd / "Tests/ComputerMCPMacOSTests" / DRIVER.FIXTURE).is_file())
+        fixture = cwd / "Tests" / DRIVER.HOST_TEST_TARGET / DRIVER.FIXTURE
+        self.assertEqual(fixture.read_bytes(), (self.plugin / DRIVER.INPUTS[1]).read_bytes())
+        self.assertEqual((cwd / "Package.swift").read_text(), "// original Host manifest\n")
         directory = Path(environment["COMPUTER_MCP_TRAE_CASE_EVIDENCE"])
         run_id = environment["COMPUTER_MCP_TRAE_RUN_ID"]
         for case, cleanup in DRIVER.CASE_CLEANUP.items():
@@ -152,7 +160,8 @@ class DriverTests(unittest.TestCase):
 
     def test_success_exports_without_editing_inputs_and_removes_owned_trees(self):
         original = {name: (self.plugin / name).read_bytes() for name in DRIVER.INPUTS}
-        self.run_mocked()
+        with patch.dict(os.environ, {"COMPUTER_MCP_TEST_GATEWAY_EXECUTABLE": "/external/worker"}):
+            self.run_mocked()
         receipt = json.loads((self.output / "receipt.json").read_text())
         self.assertEqual(receipt["status"], "passed")
         self.assertEqual(receipt["cleanup"], "confirmed")
